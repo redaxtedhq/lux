@@ -44,7 +44,12 @@ pub struct ConfigError {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|var| std::env::var(var).ok())
+        // Lossy rather than `env::var(..).ok()`: a value that isn't valid UTF-8
+        // should fail validation with its variable named, not be silently
+        // treated as unset.
+        Self::from_lookup(|var| {
+            std::env::var_os(var).map(|value| value.to_string_lossy().into_owned())
+        })
     }
 
     /// Builds a config from any variable source, so tests don't touch the
