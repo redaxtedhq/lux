@@ -20,7 +20,7 @@ main =
         { init = init
         , view = view
         , update = update
-        , subscriptions = \_ -> Sub.none
+        , subscriptions = subscriptions
         , onUrlRequest = LinkClicked
         , onUrlChange = UrlChanged
         }
@@ -140,6 +140,16 @@ update msg model =
         ( LibrariesMsg _, _ ) ->
             -- A response for a page that has since been left.
             ( model, Cmd.none )
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    case model.page of
+        Libraries page ->
+            Sub.map LibrariesMsg (Page.Libraries.subscriptions page)
+
+        Static ->
+            Sub.none
 
 
 

@@ -1,16 +1,21 @@
-module Page.Libraries exposing (Dialog, Model, Msg, Remote, init, update, view)
+module Page.Libraries exposing (Dialog, Model, Msg, Remote, ScanRequest, init, subscriptions, update, view)
 
-{-| Lists the libraries, and adds, edits and removes them.
+{-| Lists the libraries; adds, edits and removes them; and scans them.
 
 Validation is the server's: the form sends what was typed and shows the
 server's message under each field it rejects. After a change the list is
 fetched again, so it always shows what the server saved (normalized names and
 paths included).
 
+A scan runs on the server, one at a time. The page follows the running one by
+asking for it every second until it finishes, then fetches the list again for
+the new scan times.
+
 -}
 
 import Api
 import Api.Library as Library exposing (Library)
+import Api.Scan as Scan exposing (Scan)
 import Dict exposing (Dict)
 import Format
 import Html exposing (Html, div, h2, li, p, span, text, ul)
@@ -23,6 +28,7 @@ import Ui.Dialog as Dialog
 import Ui.Field as Field
 import Ui.Icon as Icon
 import Ui.Page
+import Ui.Scan
 
 
 
@@ -36,7 +42,23 @@ type alias Model =
     -- Counts the dialogs opened. A dialog's requests carry its number, so a
     -- late response can't land in a dialog opened after it.
     , dialogNumber : Int
+
+    -- The scan being followed: the running one, or one that has finished and
+    -- hasn't been dismissed.
+    , scan : Maybe Scan
+    , scanRequest : ScanRequest
+
+    -- What went wrong with the last request about scans, if anything.
+    , scanProblem : Maybe String
     }
+
+
+{-| A request to start or cancel a scan, on its way.
+-}
+type ScanRequest
+    = NoScanRequest
+    | Starting
+    | Cancelling
 
 
 type Remote a
@@ -76,9 +98,32 @@ type Status
 
 init : ( Model, Cmd Msg )
 init =
-    ( { libraries = Loading, dialog = Nothing, dialogNumber = 0 }
-    , Library.list GotLibraries
+    ( { libraries = Loading
+      , dialog = Nothing
+      , dialogNumber = 0
+      , scan = Nothing
+      , scanRequest = NoScanRequest
+      , scanProblem = Nothing
+      }
+    , Cmd.batch [ Library.list GotLibraries, Scan.active GotActiveScan ]
     )
+
+
+{-| Asks after the running scan every second. Server-sent events replace this
+later.
+-}
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    case model.scan of
+        Just scan ->
+            if Scan.isRunning scan then
+                Time.every 1000 (\_ -> PollTicked)
+
+            else
+                Sub.none
+
+        Nothing ->
+            Sub.none
 
 
 
@@ -99,6 +144,15 @@ type Msg
     | GotSaved Int (Result Api.Error Library)
     | RemoveConfirmed
     | GotRemoved Int (Result Api.Error ())
+    | GotActiveScan (Result Api.Error (Maybe Scan))
+    | ScanAllClicked
+    | ScanClicked Library
+    | GotStarted (Result Api.Error Scan)
+    | PollTicked
+    | GotScan (Result Api.Error Scan)
+    | CancelScanClicked
+    | GotCancelled (Result Api.Error Scan)
+    | DismissScanClicked
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -197,6 +251,147 @@ update msg model =
 
             else
                 ( ifStillOpen number (refuseRemoval error) model, Cmd.none )
+
+        GotActiveScan (Ok (Just scan)) ->
+            ( { model | scan = Just scan }, Cmd.none )
+
+        GotActiveScan (Ok Nothing) ->
+            ( model, Cmd.none )
+
+        GotActiveScan (Err error) ->
+            ( { model | scanProblem = Just ("Couldn't check for a running scan: " ++ Api.describeError error) }
+            , Cmd.none
+            )
+
+        ScanAllClicked ->
+            startScan Nothing model
+
+        ScanClicked library ->
+            startScan (Just library.id) model
+
+        GotStarted (Ok scan) ->
+            ( { model | scan = Just scan, scanRequest = NoScanRequest }, Cmd.none )
+
+        GotStarted (Err error) ->
+            ( { model
+                | scanRequest = NoScanRequest
+                , scanProblem = Just ("Couldn't start the scan: " ++ Api.describeError error)
+              }
+            , case problemCode error of
+                Just "scan_running" ->
+                    -- Started elsewhere: follow that one.
+                    Scan.active GotActiveScan
+
+                Just "library_not_found" ->
+                    Library.list GotLibraries
+
+                _ ->
+                    Cmd.none
+            )
+
+        PollTicked ->
+            case model.scan of
+                Just scan ->
+                    ( model, Scan.get scan.id GotScan )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GotScan (Ok scan) ->
+            followed scan { model | scanProblem = Nothing }
+
+        GotScan (Err error) ->
+            -- Polling goes on, so this clears once the server answers again.
+            ( { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
+            , Cmd.none
+            )
+
+        CancelScanClicked ->
+            case model.scan of
+                Just scan ->
+                    if model.scanRequest == NoScanRequest && Scan.isRunning scan then
+                        ( { model | scanRequest = Cancelling, scanProblem = Nothing }
+                        , Scan.cancel scan.id GotCancelled
+                        )
+
+                    else
+                        ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GotCancelled (Ok scan) ->
+            followed scan { model | scanRequest = NoScanRequest }
+
+        GotCancelled (Err error) ->
+            let
+                done =
+                    { model | scanRequest = NoScanRequest }
+            in
+            case ( problemCode error, model.scan ) of
+                ( Just "scan_finished", Just scan ) ->
+                    -- It finished on its own first.
+                    ( done, Scan.get scan.id GotScan )
+
+                _ ->
+                    ( { done | scanProblem = Just ("Couldn't cancel the scan: " ++ Api.describeError error) }
+                    , Cmd.none
+                    )
+
+        DismissScanClicked ->
+            ( { model | scan = Nothing, scanProblem = Nothing }, Cmd.none )
+
+
+startScan : Maybe Library.Id -> Model -> ( Model, Cmd Msg )
+startScan libraryId model =
+    if isScanning model then
+        ( model, Cmd.none )
+
+    else
+        ( { model | scanRequest = Starting, scanProblem = Nothing }
+        , Scan.start libraryId GotStarted
+        )
+
+
+{-| Takes in the latest news of the scan being followed. When it has just
+finished, the list is fetched again for the libraries' new scan times.
+-}
+followed : Scan -> Model -> ( Model, Cmd Msg )
+followed scan model =
+    case model.scan of
+        Just current ->
+            if current.id /= scan.id || not (Scan.isRunning current) then
+                -- About another scan, or late: this one has already finished.
+                ( model, Cmd.none )
+
+            else
+                ( { model | scan = Just scan }
+                , if Scan.isRunning scan then
+                    Cmd.none
+
+                  else
+                    Library.list GotLibraries
+                )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| A scan is running, or about to.
+-}
+isScanning : Model -> Bool
+isScanning model =
+    model.scanRequest == Starting || Maybe.withDefault False (Maybe.map Scan.isRunning model.scan)
+
+
+problemCode : Api.Error -> Maybe String
+problemCode error =
+    case error of
+        Api.Rejected problem ->
+            Just problem.code
+
+        _ ->
+            Nothing
 
 
 openDialog : Dialog -> Model -> Model
@@ -327,12 +522,33 @@ view zone model =
             , actions =
                 case model.libraries of
                     Loaded (_ :: _) ->
-                        [ addButton ]
+                        [ Button.view Button.Secondary [ onClick ScanAllClicked, disabled (isScanning model) ] "Scan all"
+                        , addButton
+                        ]
 
                     _ ->
                         []
             }
-        , div [ class "mt-8" ] [ viewLibraries zone model.libraries ]
+        , case model.scanProblem of
+            Just problem ->
+                div [ class "mt-8" ] [ Ui.Page.errorBanner problem [] ]
+
+            Nothing ->
+                text ""
+        , case model.scan of
+            Just scan ->
+                div [ class "mt-8" ]
+                    [ Ui.Scan.panel
+                        { onCancel = CancelScanClicked
+                        , onDismiss = DismissScanClicked
+                        , isCancelling = model.scanRequest == Cancelling
+                        }
+                        scan
+                    ]
+
+            Nothing ->
+                text ""
+        , div [ class "mt-8" ] [ viewLibraries zone model ]
         , case model.dialog of
             Just (FormDialog form) ->
                 viewForm form
@@ -350,9 +566,9 @@ addButton =
     Button.view Button.Primary [ onClick AddClicked ] "Add library"
 
 
-viewLibraries : Time.Zone -> Remote (List Library) -> Html Msg
-viewLibraries zone remote =
-    case remote of
+viewLibraries : Time.Zone -> Model -> Html Msg
+viewLibraries zone model =
+    case model.libraries of
         Loading ->
             p [ class "text-sm text-gray-500" ] [ text "Loading libraries…" ]
 
@@ -376,11 +592,11 @@ viewLibraries zone remote =
                 [ attribute "role" "list"
                 , class "divide-y divide-gray-100 rounded-lg bg-white px-6 shadow-xs ring-1 ring-gray-900/5"
                 ]
-                (List.map (viewLibrary zone) libraries)
+                (List.map (viewLibrary zone model) libraries)
 
 
-viewLibrary : Time.Zone -> Library -> Html Msg
-viewLibrary zone library =
+viewLibrary : Time.Zone -> Model -> Library -> Html Msg
+viewLibrary zone model library =
     li [ class "flex items-center justify-between gap-x-6 py-5" ]
         [ div [ class "min-w-0" ]
             [ div [ class "flex items-center gap-x-3" ]
@@ -390,6 +606,11 @@ viewLibrary zone library =
 
                   else
                     badge "bg-gray-50 text-gray-600 ring-gray-500/10" "Disabled"
+                , if isBeingScanned model library then
+                    badge "bg-indigo-50 text-indigo-700 ring-indigo-600/20" "Scanning"
+
+                  else
+                    text ""
                 ]
             , div [ class "mt-1 flex items-center gap-x-2 text-xs/5 text-gray-500" ]
                 [ p [ class "truncate font-mono" ] [ text library.path ]
@@ -398,7 +619,17 @@ viewLibrary zone library =
                 ]
             ]
         , div [ class "flex flex-none items-center gap-x-4" ]
-            [ Button.view Button.Quiet
+            [ if library.isEnabled then
+                Button.view Button.Quiet
+                    [ onClick (ScanClicked library)
+                    , disabled (isScanning model)
+                    , attribute "aria-label" ("Scan " ++ library.name)
+                    ]
+                    "Scan"
+
+              else
+                text ""
+            , Button.view Button.Quiet
                 [ onClick (EditClicked library), attribute "aria-label" ("Edit " ++ library.name) ]
                 "Edit"
             , Button.view Button.QuietDanger
@@ -406,6 +637,18 @@ viewLibrary zone library =
                 "Remove"
             ]
         ]
+
+
+{-| Its part of the scan being followed is running.
+-}
+isBeingScanned : Model -> Library -> Bool
+isBeingScanned model library =
+    case model.scan of
+        Just scan ->
+            List.any (\part -> part.libraryId == library.id && part.status == Scan.LibraryRunning) scan.libraries
+
+        Nothing ->
+            False
 
 
 lastScanned : Time.Zone -> Maybe Time.Posix -> List (Html msg)
