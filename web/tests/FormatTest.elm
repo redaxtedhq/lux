@@ -57,4 +57,35 @@ suite =
                 [ Preferences.PeriodComma, Preferences.SpaceComma ]
                     |> List.map (\format -> Format.count { chosen | numberFormat = format } 1234567)
                     |> Expect.equal [ "1.234.567", "1\u{00A0}234\u{00A0}567" ]
+        , test "decimal rounds, and follows the number format" <|
+            \_ ->
+                [ Format.decimal Preferences.defaults 1 1234.56
+                , Format.decimal Preferences.defaults 2 0.005
+                , Format.decimal Preferences.defaults 0 2.5
+                , Format.decimal Preferences.defaults 1 -0.04
+                , Format.decimal { chosen | numberFormat = Preferences.PeriodComma } 1 1234.56
+                , Format.decimal chosen 1 1234.56
+                ]
+                    |> Expect.equal [ "1,234.6", "0.01", "3", "0.0", "1.234,6", "1\u{00A0}234,6" ]
+        , test "sizes are in decimal units" <|
+            \_ ->
+                List.map (Format.size Preferences.defaults) [ 0, 999, 1000, 1048576, 61234567890, 999960, 4700000000000 ]
+                    |> Expect.equal [ "0 B", "999 B", "1.0 kB", "1.0 MB", "61.2 GB", "1.0 MB", "4.7 TB" ]
+        , test "durations" <|
+            \_ ->
+                List.map Format.duration [ 0, 38900, 2530000, 9351040, 3600000 ]
+                    |> Expect.equal [ "0s", "38s", "42m 10s", "2h 35m", "1h 0m" ]
+        , test "bit rates" <|
+            \_ ->
+                List.map (Format.bitRate Preferences.defaults) [ 640000, 999600, 24312345, 1536000 ]
+                    |> Expect.equal [ "640 kb/s", "1.0 Mb/s", "24.3 Mb/s", "1.5 Mb/s" ]
+        , test "sample and frame rates drop trailing zeros" <|
+            \_ ->
+                [ Format.sampleRate Preferences.defaults 48000
+                , Format.sampleRate Preferences.defaults 44100
+                , Format.frameRate Preferences.defaults 23.976023976
+                , Format.frameRate Preferences.defaults 24
+                , Format.frameRate { chosen | numberFormat = Preferences.PeriodComma } 29.97
+                ]
+                    |> Expect.equal [ "48 kHz", "44.1 kHz", "23.976 fps", "24 fps", "29,97 fps" ]
         ]

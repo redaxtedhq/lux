@@ -1,4 +1,4 @@
-module Ui.Page exposing (errorBanner, header)
+module Ui.Page exposing (empty, errorBanner, header)
 
 {-| Pieces every page uses.
 -}
@@ -34,3 +34,11 @@ errorBanner message actions =
         [ p [ class "text-sm text-red-800" ] [ text message ]
         , div [ class "flex shrink-0 gap-x-3" ] actions
         ]
+
+
+{-| What's shown where a list has nothing in it.
+-}
+empty : String -> Html msg
+empty message =
+    p [ class "rounded-lg border-2 border-dashed border-gray-300 p-12 text-center text-sm text-gray-500" ]
+        [ text message ]

@@ -1,12 +1,12 @@
 module Api.Library exposing
-    ( Library, Id, idToString, idDecoder, decoder
+    ( Library, Id, idToString, idFromUrl, idDecoder, decoder
     , Fields, encodeFields
     , list, create, update, delete
     )
 
 {-| Libraries: the directories the user wants scanned.
 
-@docs Library, Id, idToString, idDecoder, decoder
+@docs Library, Id, idToString, idFromUrl, idDecoder, decoder
 @docs Fields, encodeFields
 @docs list, create, update, delete
 
@@ -30,8 +30,8 @@ type alias Library =
     }
 
 
-{-| Only ever from the server, so a library's id can't be mixed up with
-another kind.
+{-| From the server, so a library's id can't be mixed up with another kind,
+or from a URL the server gave a link to (see `idFromUrl`).
 -}
 type Id
     = Id String
@@ -40,6 +40,14 @@ type Id
 idToString : Id -> String
 idToString (Id id) =
     id
+
+
+{-| An id from the address bar. It may have been typed or mangled, but the
+server checks every id it's sent, and answers about one it doesn't know.
+-}
+idFromUrl : String -> Id
+idFromUrl =
+    Id
 
 
 idDecoder : Decoder Id

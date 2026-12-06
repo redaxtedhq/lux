@@ -1,7 +1,7 @@
 module Api exposing
     ( Error(..), Problem, describeError
     , get, post, put, delete
-    , expectJson, expectNothing, resolve, problemDecoder
+    , expectJson, expectNothing, expectText, resolve, problemDecoder
     , with, Labeled, labeled
     , Page, pageDecoder
     , Build, getBuild, buildDecoder
@@ -26,7 +26,7 @@ and requests.
 
 # Responses
 
-@docs expectJson, expectNothing, resolve, problemDecoder
+@docs expectJson, expectNothing, expectText, resolve, problemDecoder
 
 
 # Decoding
@@ -155,6 +155,22 @@ expectJson toMsg decoder =
 expectNothing : (Result Error () -> msg) -> Http.Expect msg
 expectNothing toMsg =
     Http.expectStringResponse toMsg (resolve (Decode.succeed ()))
+
+
+{-| A success body as it is, without reading it as JSON; error bodies are
+still `Problem`s.
+-}
+expectText : (Result Error String -> msg) -> Http.Expect msg
+expectText toMsg =
+    Http.expectStringResponse toMsg
+        (\response ->
+            case response of
+                Http.GoodStatus_ _ body ->
+                    Ok body
+
+                _ ->
+                    resolve Decode.string response
+        )
 
 
 {-| Reads a response: a success body with `decoder`, an error body as a
