@@ -1,4 +1,4 @@
-module Route exposing (MediaQuery, Navigation(..), Route(..), fromUrl, href, mediaFiles, section, toPath)
+module Route exposing (MediaQuery, Navigation(..), Route(..), fromUrl, history, href, mediaFiles, section, toPath)
 
 {-| The pages of the app and the URLs they live at.
 -}
@@ -25,7 +25,8 @@ type Route
       -- One audit's findings: `/audits/dv-profile-5?page=2`. `page` counts
       -- from 1.
     | Audit { slug : String, page : Int }
-    | History
+      -- The scans and audit runs, newest first: `/history?page=2`.
+    | History { page : Int }
     | Settings
 
 
@@ -54,6 +55,13 @@ type Navigation
     | Replace Route
 
 
+{-| The latest scans and audit runs.
+-}
+history : Route
+history =
+    History { page = 1 }
+
+
 fromUrl : Url -> Maybe Route
 fromUrl =
     Parser.parse parser
@@ -69,7 +77,7 @@ parser =
         , Parser.map Audits (s "audits")
         , Parser.map (\slug page -> Audit { slug = slug, page = pageNumber page })
             (s "audits" </> Parser.string <?> Query.int "page")
-        , Parser.map History (s "history")
+        , Parser.map (\page -> History { page = pageNumber page }) (s "history" <?> Query.int "page")
         , Parser.map Settings (s "settings")
         ]
 
@@ -149,8 +157,8 @@ toPath route =
         Audit { slug, page } ->
             Url.Builder.absolute [ "audits", slug ] (List.filterMap identity [ pageParameter page ])
 
-        History ->
-            "/history"
+        History { page } ->
+            Url.Builder.absolute [ "history" ] (List.filterMap identity [ pageParameter page ])
 
         Settings ->
             "/settings"
@@ -184,6 +192,9 @@ section route =
 
         MediaFile _ ->
             mediaFiles
+
+        History _ ->
+            history
 
         _ ->
             route

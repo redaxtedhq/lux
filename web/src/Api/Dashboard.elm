@@ -1,17 +1,16 @@
 module Api.Dashboard exposing
     ( Dashboard, Totals, LibraryStats, LastScan, Count, VideoBreakdown, AudioBreakdown, AuditsSummary, FilesBySeverity
-    , decoder
+    , decoder, get
     )
 
 {-| The dashboard: what's in the libraries, at a glance.
 
-The request comes with the page that makes it.
-
 @docs Dashboard, Totals, LibraryStats, LastScan, Count, VideoBreakdown, AudioBreakdown, AuditsSummary, FilesBySeverity
-@docs decoder
+@docs decoder, get
 
 -}
 
+import Api
 import Api.Audit as Audit
 import Api.Library as Library
 import Api.MediaFile as MediaFile
@@ -192,3 +191,8 @@ countDecoder =
         (Decode.field "key" Decode.string)
         (Decode.field "label" Decode.string)
         (Decode.field "files" Decode.int)
+
+
+get : (Result Api.Error Dashboard -> msg) -> Cmd msg
+get toMsg =
+    Api.get "/dashboard" (Api.expectJson toMsg decoder)

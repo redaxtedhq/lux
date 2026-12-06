@@ -1,4 +1,4 @@
-module Remote exposing (Remote(..), fromResult)
+module Remote exposing (Remote(..), fromResult, map)
 
 {-| Data a page fetches from the server, as it arrives.
 -}
@@ -19,4 +19,17 @@ fromResult result =
             Loaded value
 
         Err error ->
+            Failed error
+
+
+map : (a -> b) -> Remote a -> Remote b
+map f remote =
+    case remote of
+        Loaded value ->
+            Loaded (f value)
+
+        Loading ->
+            Loading
+
+        Failed error ->
             Failed error

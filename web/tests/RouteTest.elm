@@ -22,14 +22,19 @@ suite =
                 , Audits
                 , Audit { slug = "dv-profile-5", page = 1 }
                 , Audit { slug = "dv-profile-5", page = 3 }
-                , History
+                , Route.history
+                , History { page = 3 }
                 , Settings
                 ]
             )
         , test "unknown paths match no route" <|
             \_ -> parse "/nope" |> Expect.equal Nothing
-        , test "query strings don't affect the route" <|
-            \_ -> parse "/history?page=2" |> Expect.equal (Just History)
+        , test "query strings it doesn't take don't affect the route" <|
+            \_ -> parse "/libraries?page=2" |> Expect.equal (Just Libraries)
+        , test "history's first page has no page number, and a nonsensical one is the first" <|
+            \_ ->
+                ( Route.toPath Route.history, List.map parse [ "/history?page=0", "/history?page=x" ] )
+                    |> Expect.equal ( "/history", [ Just Route.history, Just Route.history ] )
         , test "an audit's first page has no page number" <|
             \_ ->
                 Route.toPath (Audit { slug = "dv-profile-5", page = 1 })

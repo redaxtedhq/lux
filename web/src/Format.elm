@@ -1,6 +1,6 @@
 module Format exposing
     ( date, dateTime
-    , count, decimal, size, duration, bitRate, sampleRate, frameRate
+    , count, decimal, size, duration, runningTime, bitRate, sampleRate, frameRate
     )
 
 {-| Values formatted for display, the way the user's preferences say.
@@ -20,7 +20,7 @@ makers and the old app do.
 
 # Numbers
 
-@docs count, decimal, size, duration, bitRate, sampleRate, frameRate
+@docs count, decimal, size, duration, runningTime, bitRate, sampleRate, frameRate
 
 -}
 
@@ -219,6 +219,22 @@ duration ms =
 
     else
         String.fromInt seconds ++ "s"
+
+
+{-| A long running time, such as a library's: "188d 4h" once it's a day or
+more, otherwise as `duration`.
+-}
+runningTime : Preferences -> Int -> String
+runningTime preferences ms =
+    let
+        hours =
+            max 0 ms // 3600000
+    in
+    if hours >= 24 then
+        count preferences (hours // 24) ++ "d " ++ String.fromInt (modBy 24 hours) ++ "h"
+
+    else
+        duration ms
 
 
 {-| From bits per second: "640 kb/s", "24.3 Mb/s".
