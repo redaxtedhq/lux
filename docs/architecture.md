@@ -240,8 +240,9 @@ Deferred, with reasons:
   same thing everywhere, and nothing has asked for it yet.
 
 An audit's page fetches the audit and a page of its findings separately, and takes a response only if it answers
-its latest request in the current visit (`Main` counts visits), so a late answer from another page of findings, or
-from an earlier visit to the same one, is dropped. It fetches both again when a run completes.
+the latest request for it, so a late answer from another page of findings is dropped (and `Main` drops those from an
+earlier visit). It fetches both again when a run completes, and when a scan finishes, since a removed file takes its
+findings with it.
 
 ### Events
 
@@ -267,9 +268,16 @@ Events are hints: the snapshot endpoints are the record. A page that sees one fe
 patching its copy; the exception is `scan_progress`, which carries the whole scan so that the Libraries page can show
 it as it is. No `scan_progress` follows a scan's `scan_finished`. A listener more than 256 events behind gets
 `resync`, and the web app fetches everything again, as it does whenever the stream (re)opens: whatever happened while
-it was closed was missed. Pages also ignore news older than what they show (a scan or run is compared by id, and
-otherwise by when it started, since one job runs at a time), so a late answer can't take a finished scan back to
-running.
+it was closed was missed.
+
+Pages keep the latest scan or run they know of, and take in only newer news (`Freshness`: news of the same job is
+newer only while it's known to be running; otherwise the job that started later is newer, since one runs at a time).
+So a late answer can't take a finished job back to running, and dismissing a finished one only hides it. When a job
+finishes, its page fetches it whether or not it was following it, so that an earlier answer saying it runs isn't the
+last word. Catching up starts a new epoch: answers about jobs asked for earlier are dropped, the job running now is
+asked for, and if the one followed is no longer it, how that one ended. A failed request about a job is retried after
+five seconds, since nothing else would ask again. A job's end is published only once its slot is free, so a listener
+can start another job as soon as it hears.
 
 The stream sends a comment every 15 seconds so that proxies don't close it, and isn't subject to the JSON endpoints'
 30-second timeout. It ends when the server begins to stop, since the server waits for every response to finish
@@ -282,7 +290,8 @@ reached.
 
 - `Main` owns routing, the build and the time zone, and hosts one page at a time. A page with state is a
   `Page.*` module with its own `Model`, `Msg`, `init`, `update` and `view`; it's initialized when its route is
-  entered.
+  entered. `Main` counts the pages entered and tags each page's messages with its visit, dropping those of an
+  earlier one: a response that arrives after the user left a page and came back belongs to a page that's gone.
 - `Api` holds the request helpers and `Api.Error` (`Rejected Problem | Unreachable | Unexpected`); `Api.*`
   modules hold each endpoint group's types, decoders, encoders and requests. Ids are opaque types.
 - After a write succeeds, the page fetches its data again rather than patching its copy, so it shows what the
