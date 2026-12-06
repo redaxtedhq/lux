@@ -132,6 +132,16 @@ test-e2e *args: build
 contract-update:
     LUX_UPDATE_CONTRACT=1 cargo test --test contract
 
+# ── Docker ────────────────────────────────────────────────────────────────
+
+# Build the Docker image as lux:local, for this machine's platform; extra arguments go to `docker build`
+docker-build *args: (_require "docker")
+    docker build --build-arg LUX_COMMIT="$(git rev-parse --short HEAD)" --tag lux:local {{ args }} .
+
+# Build the image, then smoke-test it: generated media, a scan, and `docker stop` mid-scan
+docker-smoke: docker-build
+    docker/smoke-test.sh lux:local
+
 # ── Housekeeping ──────────────────────────────────────────────────────────
 
 # Remove build output and installed web dependencies
