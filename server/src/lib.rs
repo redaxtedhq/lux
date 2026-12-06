@@ -8,6 +8,7 @@ pub mod backup;
 pub mod config;
 pub mod db;
 pub mod events;
+pub mod history;
 pub mod http;
 pub mod ids;
 pub mod jobs;

@@ -23,8 +23,8 @@ use crate::ids::{AuditRunId, LibraryId, MediaFileId};
 use crate::text_enum::text_enum;
 use crate::timestamp::Timestamp;
 
-/// How much an audit's findings matter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// How much an audit's findings matter, least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// Worth knowing.
@@ -85,6 +85,9 @@ pub struct AuditRun {
     pub error: Option<String>,
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
+    /// How many findings it recorded, counting a file once per audit it
+    /// breaks. `None` unless it completed.
+    pub finding_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

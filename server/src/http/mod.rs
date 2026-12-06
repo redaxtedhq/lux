@@ -7,6 +7,7 @@ mod error;
 pub mod events;
 pub mod extract;
 mod health;
+mod history;
 mod libraries;
 mod media_files;
 mod preferences;
@@ -51,6 +52,7 @@ fn routes(state: AppState) -> Router {
         .merge(libraries::routes())
         .merge(scans::routes())
         .merge(audits::routes())
+        .merge(history::routes())
         .merge(media_files::routes())
         .merge(preferences::routes())
         // Applies to the routes above, the JSON endpoints. Streams, which

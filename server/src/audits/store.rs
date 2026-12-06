@@ -33,7 +33,7 @@ pub async fn create(
 ) -> Result<AuditRun, sqlx::Error> {
     sqlx::query_as(
         "INSERT INTO audit_runs (id, status, started_at) VALUES (?, ?, ?) \
-         RETURNING id, status, error, started_at, finished_at",
+         RETURNING id, status, error, started_at, finished_at, finding_count",
     )
     .bind(id)
     .bind(AuditRunStatus::Running.as_str())
@@ -73,13 +73,17 @@ pub async fn evaluate(
         );
     }
 
-    sqlx::query("UPDATE audit_runs SET status = ?, finished_at = ? WHERE id = ? AND status = ?")
-        .bind(AuditRunStatus::Completed.as_str())
-        .bind(Timestamp::now())
-        .bind(id)
-        .bind(AuditRunStatus::Running.as_str())
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE audit_runs \
+         SET status = ?, finished_at = ?, finding_count = (SELECT COUNT(*) FROM audit_findings) \
+         WHERE id = ? AND status = ?",
+    )
+    .bind(AuditRunStatus::Completed.as_str())
+    .bind(Timestamp::now())
+    .bind(id)
+    .bind(AuditRunStatus::Running.as_str())
+    .execute(&mut *tx)
+    .await?;
 
     tx.commit().await?;
 
@@ -135,7 +139,7 @@ pub async fn mark_interrupted(pool: &SqlitePool, now: Timestamp) -> Result<u64, 
 }
 
 pub async fn find_run(pool: &SqlitePool, id: AuditRunId) -> Result<Option<AuditRun>, sqlx::Error> {
-    sqlx::query_as("SELECT id, status, error, started_at, finished_at FROM audit_runs WHERE id = ?")
+    sqlx::query_as("SELECT id, status, error, started_at, finished_at, finding_count FROM audit_runs WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -233,7 +237,7 @@ pub async fn findings(
 
 async fn last_completed(conn: &mut SqliteConnection) -> Result<Option<AuditRun>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, status, error, started_at, finished_at FROM audit_runs \
+        "SELECT id, status, error, started_at, finished_at, finding_count FROM audit_runs \
          WHERE status = ? ORDER BY finished_at DESC, id DESC LIMIT 1",
     )
     .bind(AuditRunStatus::Completed.as_str())

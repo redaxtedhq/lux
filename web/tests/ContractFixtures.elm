@@ -77,6 +77,7 @@ auditRunFailed : String
 auditRunFailed =
     """{
   "error": "the database failed; the server's log has the details",
+  "findingCount": null,
   "finishedAt": "2025-12-06T09:18:20.042Z",
   "id": "01938f2c-0000-7000-8000-000000000003",
   "startedAt": "2025-12-06T09:18:20.000Z",
@@ -88,6 +89,7 @@ auditRunRunning : String
 auditRunRunning =
     """{
   "error": null,
+  "findingCount": null,
   "finishedAt": null,
   "id": "01938f2c-0000-7000-8000-000000000002",
   "startedAt": "2025-12-06T09:16:40.000Z",
@@ -180,6 +182,7 @@ audits =
   "isOutdated": true,
   "lastRun": {
     "error": null,
+    "findingCount": 28,
     "finishedAt": "2025-12-06T09:15:01.234Z",
     "id": "01938f2c-0000-7000-8000-000000000001",
     "startedAt": "2025-12-06T09:15:00.000Z",

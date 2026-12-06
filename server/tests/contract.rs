@@ -270,6 +270,8 @@ fn audits() -> Overview {
             error: None,
             started_at: Timestamp::from_millis(1_765_012_500_000),
             finished_at: Some(Timestamp::from_millis(1_765_012_501_234)),
+            // The audits' counts below, added up.
+            finding_count: Some(28),
         }),
         is_outdated: true,
         audits: RULES
@@ -327,6 +329,7 @@ fn running_audit_run() -> AuditRun {
         error: None,
         started_at: Timestamp::from_millis(1_765_012_600_000),
         finished_at: None,
+        finding_count: None,
     }
 }
 
@@ -337,6 +340,7 @@ fn failed_audit_run() -> AuditRun {
         error: Some("the database failed; the server's log has the details".into()),
         started_at: Timestamp::from_millis(1_765_012_700_000),
         finished_at: Some(Timestamp::from_millis(1_765_012_700_042)),
+        finding_count: None,
     }
 }
 
