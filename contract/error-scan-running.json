@@ -1,5 +1,5 @@
 {
   "code": "scan_running",
   "fields": null,
-  "message": "another scan is running"
+  "message": "a scan is running"
 }

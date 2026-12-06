@@ -6,7 +6,9 @@ it accepts, checked against the fixtures the server's tests render (see
 -}
 
 import Api
+import Api.Audit as Audit
 import Api.Library as Library
+import Api.MediaFile as MediaFile
 import Api.Scan as Scan
 import ContractFixtures
 import Dict
@@ -150,6 +152,106 @@ suite =
                         |> Result.map (Just >> Scan.encodeStart >> canonical)
                         |> Expect.equal (decode Decode.value ContractFixtures.startScanLibrary |> Result.map canonical)
             ]
+        , describe "audits"
+            [ test "after a run" <|
+                \_ ->
+                    decode Audit.overviewDecoder ContractFixtures.audits
+                        |> Result.map
+                            (\overview ->
+                                { lastRun = Maybe.map summarizeRun overview.lastRun
+                                , isOutdated = overview.isOutdated
+                                , audits = List.take 3 overview.audits |> List.map (\audit -> ( audit.slug, audit.severity, audit.findingCount ))
+                                , count = List.length overview.audits
+                                }
+                            )
+                        |> Expect.equal
+                            (Ok
+                                { lastRun =
+                                    Just
+                                        { id = "01938f2c-0000-7000-8000-000000000001"
+                                        , status = Audit.Completed
+                                        , error = Nothing
+                                        , startedAt = 1765012500000
+                                        , finishedAt = Just 1765012501234
+                                        }
+                                , isOutdated = True
+                                , audits =
+                                    [ ( "audio-7-1-without-eac3", Audit.Error, Just 0 )
+                                    , ( "dts-hd-ma-without-eac3", Audit.Error, Just 0 )
+                                    , ( "dts-x-without-eac3", Audit.Error, Just 1 )
+                                    ]
+                                , count = 11
+                                }
+                            )
+            , test "never run" <|
+                \_ ->
+                    decode Audit.overviewDecoder ContractFixtures.auditsNeverRun
+                        |> Result.map
+                            (\overview ->
+                                ( overview.lastRun == Nothing
+                                , List.map .findingCount overview.audits |> List.all ((==) Nothing)
+                                , List.map .severity overview.audits |> List.member Audit.Info
+                                )
+                            )
+                        |> Expect.equal (Ok ( True, True, True ))
+            , test "one audit" <|
+                \_ ->
+                    decode Audit.auditDecoder ContractFixtures.audit
+                        |> Result.map (\audit -> ( audit.slug, audit.name, audit.findingCount ))
+                        |> Expect.equal (Ok ( "truehd-without-eac3", "TrueHD without an E-AC-3 fallback", Just 2 ))
+            , test "findings" <|
+                \_ ->
+                    decode (Api.pageDecoder Audit.findingDecoder) ContractFixtures.auditFindings
+                        |> Result.map
+                            (\page ->
+                                ( ( page.total, page.page, page.pageSize )
+                                , List.map
+                                    (\finding ->
+                                        ( MediaFile.idToString finding.mediaFileId
+                                        , ( finding.fileName, finding.libraryName )
+                                        , ( Library.idToString finding.libraryId, String.startsWith "/media/movies/" finding.path )
+                                        )
+                                    )
+                                    page.results
+                                )
+                            )
+                        |> Expect.equal
+                            (Ok
+                                ( ( 2, 1, 50 )
+                                , [ ( "01938f2d-0000-7000-8000-000000000001"
+                                    , ( "Blade Runner 2049 (2017).mkv", "Movies" )
+                                    , ( "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51", True )
+                                    )
+                                  , ( "01938f2d-0000-7000-8000-000000000002"
+                                    , ( "Dune (2021).mkv", "Movies" )
+                                    , ( "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51", True )
+                                    )
+                                  ]
+                                )
+                            )
+            , test "a run in progress" <|
+                \_ ->
+                    decode Audit.runDecoder ContractFixtures.auditRunRunning
+                        |> Result.map summarizeRun
+                        |> Expect.equal
+                            (Ok
+                                { id = "01938f2c-0000-7000-8000-000000000002"
+                                , status = Audit.Running
+                                , error = Nothing
+                                , startedAt = 1765012600000
+                                , finishedAt = Nothing
+                                }
+                            )
+            , test "a failed run" <|
+                \_ ->
+                    decode Audit.runDecoder ContractFixtures.auditRunFailed
+                        |> Result.map (\run -> ( run.status, run.error ))
+                        |> Expect.equal (Ok ( Audit.Failed, Just "the database failed; the server's log has the details" ))
+            , test "no run in progress" <|
+                \_ ->
+                    decode (Decode.nullable Audit.runDecoder) ContractFixtures.noActiveAuditRun
+                        |> Expect.equal (Ok Nothing)
+            ]
         , describe "errors"
             [ test "without fields" <|
                 \_ ->
@@ -172,8 +274,36 @@ suite =
                     decode Api.problemDecoder ContractFixtures.errorScanRunning
                         |> Result.map .code
                         |> Expect.equal (Ok "scan_running")
+            , test "audit running" <|
+                \_ ->
+                    decode Api.problemDecoder ContractFixtures.errorAuditRunning
+                        |> Result.map .code
+                        |> Expect.equal (Ok "audit_running")
+            , test "audit not found" <|
+                \_ ->
+                    decode Api.problemDecoder ContractFixtures.errorAuditNotFound
+                        |> Result.map .code
+                        |> Expect.equal (Ok "audit_not_found")
             ]
         ]
+
+
+summarizeRun :
+    Audit.Run
+    ->
+        { id : String
+        , status : Audit.RunStatus
+        , error : Maybe String
+        , startedAt : Int
+        , finishedAt : Maybe Int
+        }
+summarizeRun run =
+    { id = Audit.runIdToString run.id
+    , status = run.status
+    , error = run.error
+    , startedAt = Time.posixToMillis run.startedAt
+    , finishedAt = Maybe.map Time.posixToMillis run.finishedAt
+    }
 
 
 summarize :

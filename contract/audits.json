@@ -1,0 +1,89 @@
+{
+  "audits": [
+    {
+      "description": "The main audio is lossless 7.1 (TrueHD, DTS-HD MA, FLAC, PCM and the like), and no E-AC-3 track of at least 768 kb/s stands in for it on devices that can't play it.",
+      "findingCount": 0,
+      "name": "Lossless 7.1 audio without an E-AC-3 fallback",
+      "severity": "error",
+      "slug": "audio-7-1-without-eac3"
+    },
+    {
+      "description": "The main audio is DTS-HD Master Audio, and there's no E-AC-3 track for devices that can't pass it through, such as Apple TV.",
+      "findingCount": 0,
+      "name": "DTS-HD MA without an E-AC-3 fallback",
+      "severity": "error",
+      "slug": "dts-hd-ma-without-eac3"
+    },
+    {
+      "description": "The main audio is DTS:X, and there's no E-AC-3 track for devices that can't pass it through, such as Apple TV.",
+      "findingCount": 1,
+      "name": "DTS:X without an E-AC-3 fallback",
+      "severity": "error",
+      "slug": "dts-x-without-eac3"
+    },
+    {
+      "description": "The main audio is Dolby TrueHD (with or without Atmos), and there's no E-AC-3 track for devices that can't pass it through, such as Apple TV.",
+      "findingCount": 2,
+      "name": "TrueHD without an E-AC-3 fallback",
+      "severity": "error",
+      "slug": "truehd-without-eac3"
+    },
+    {
+      "description": "The main video is Dolby Vision profile 5, which has no HDR10 or SDR base layer: players without Dolby Vision show it in the wrong colors.",
+      "findingCount": 0,
+      "name": "Dolby Vision profile 5",
+      "severity": "error",
+      "slug": "dv-profile-5"
+    },
+    {
+      "description": "The main video is 1080p at 5 Mb/s or less, the mark of a heavily compressed encode. Video whose bitrate is unknown isn't counted.",
+      "findingCount": 14,
+      "name": "Low-bitrate 1080p video",
+      "severity": "error",
+      "slug": "low-1080p-bitrate"
+    },
+    {
+      "description": "The main video is 2160p (4K) at 15 Mb/s or less, the mark of a heavily compressed encode. Video whose bitrate is unknown isn't counted.",
+      "findingCount": 3,
+      "name": "Low-bitrate 2160p video",
+      "severity": "error",
+      "slug": "low-2160p-bitrate"
+    },
+    {
+      "description": "An audio track has no language (or says “undetermined”), so players can't choose it by language.",
+      "findingCount": 0,
+      "name": "Audio without a language",
+      "severity": "warning",
+      "slug": "missing-audio-language"
+    },
+    {
+      "description": "A subtitle track has no language (or says “undetermined”), so players can't choose it by language.",
+      "findingCount": 5,
+      "name": "Subtitles without a language",
+      "severity": "warning",
+      "slug": "missing-subtitle-language"
+    },
+    {
+      "description": "Several audio tracks are marked default, so which one plays depends on the player.",
+      "findingCount": 2,
+      "name": "More than one default audio track",
+      "severity": "info",
+      "slug": "multiple-default-audio-streams"
+    },
+    {
+      "description": "The file has more than one video track. Cover art doesn't count.",
+      "findingCount": 1,
+      "name": "More than one video track",
+      "severity": "info",
+      "slug": "multiple-video-streams"
+    }
+  ],
+  "isOutdated": true,
+  "lastRun": {
+    "error": null,
+    "finishedAt": "2025-12-06T09:15:01.234Z",
+    "id": "01938f2c-0000-7000-8000-000000000001",
+    "startedAt": "2025-12-06T09:15:00.000Z",
+    "status": "completed"
+  }
+}

@@ -97,6 +97,35 @@ async fn migrate(pool: &SqlitePool) -> Result<(), MigrateError> {
     sqlx::migrate!("./migrations").run(pool).await
 }
 
+/// Writes that record how a background job ended are tried this many times,
+/// a second apart, before giving up.
+const RECORD_ATTEMPTS: u32 = 5;
+
+/// Runs `write` until it succeeds, against a database that may be busy or
+/// briefly failing, up to [`RECORD_ATTEMPTS`] times. `what` names it in the
+/// log ("the end of the scan"). Returns whether it succeeded; failures are
+/// logged.
+pub async fn record_with_retries<F, Fut>(what: &str, mut write: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), sqlx::Error>>,
+{
+    for attempt in 1..=RECORD_ATTEMPTS {
+        match write().await {
+            Ok(()) => return true,
+            Err(error) if attempt < RECORD_ATTEMPTS => {
+                tracing::warn!(%error, attempt, "couldn't record {what}; trying again");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "couldn't record {what}; giving up");
+            }
+        }
+    }
+
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +148,8 @@ mod tests {
             tables,
             [
                 "audio_streams",
+                "audit_findings",
+                "audit_runs",
                 "libraries",
                 "library_scans",
                 "media_files",

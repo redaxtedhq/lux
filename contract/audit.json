@@ -1,0 +1,7 @@
+{
+  "description": "The main audio is Dolby TrueHD (with or without Atmos), and there's no E-AC-3 track for devices that can't pass it through, such as Apple TV.",
+  "findingCount": 2,
+  "name": "TrueHD without an E-AC-3 fallback",
+  "severity": "error",
+  "slug": "truehd-without-eac3"
+}

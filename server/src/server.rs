@@ -11,12 +11,12 @@ use crate::db::{self, DbError};
 use crate::probe::{Ffprobe, FfprobeUnavailable};
 use crate::state::AppState;
 use crate::timestamp::Timestamp;
-use crate::{COMMIT, VERSION, http, scans};
+use crate::{COMMIT, VERSION, audits, http, scans};
 
-/// How long a running scan gets to stop and record that it was cancelled.
+/// How long a running job gets to stop and record how it ended.
 /// `docker stop` waits ten seconds before SIGKILL, and the HTTP connections
 /// need some of that too.
-const SCAN_STOP_GRACE: Duration = Duration::from_secs(5);
+const JOB_STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// Why the server couldn't start or stopped unexpectedly. Each message says what
 /// to do about it.
@@ -37,7 +37,7 @@ pub enum StartupError {
         source: io::Error,
     },
 
-    #[error("could not mark interrupted scans as failed: {0}")]
+    #[error("could not mark interrupted jobs as failed: {0}")]
     Interrupted(#[source] sqlx::Error),
 
     #[error("server stopped unexpectedly: {0}")]
@@ -63,17 +63,22 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
             source,
         })?;
 
-    // Scans that were running when the process last stopped are over, and
-    // aren't resumed: scans only ever start because the user asked. After
+    // Jobs that were running when the process last stopped are over, and
+    // aren't resumed: jobs only ever start because the user asked. After
     // binding, so a second copy started by mistake on the same port stops
-    // before it can mark the first one's scan failed.
-    let interrupted = scans::mark_interrupted(&db, Timestamp::now())
+    // before it can mark the first one's job failed.
+    let now = Timestamp::now();
+    let interrupted_scans = scans::mark_interrupted(&db, now)
         .await
         .map_err(StartupError::Interrupted)?;
-    if interrupted > 0 {
+    let interrupted_audit_runs = audits::mark_interrupted(&db, now)
+        .await
+        .map_err(StartupError::Interrupted)?;
+    if interrupted_scans + interrupted_audit_runs > 0 {
         tracing::warn!(
-            scans = interrupted,
-            "marked scans interrupted by the last stop as failed"
+            scans = interrupted_scans,
+            audit_runs = interrupted_audit_runs,
+            "marked jobs interrupted by the last stop as failed"
         );
     }
 
@@ -92,14 +97,14 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             // At once, rather than once requests have drained: ffprobe
-            // stops, and no new scan starts.
+            // stops, and no new job starts.
             stopping.begin_shutdown();
         })
         .await
         .map_err(StartupError::Serve)?;
 
-    // Waits for the scan to record that it was cancelled.
-    jobs.shutdown(SCAN_STOP_GRACE).await;
+    // Waits for the running job to record how it ended.
+    jobs.shutdown(JOB_STOP_GRACE).await;
 
     // Checkpoints the WAL into the database file and runs `PRAGMA optimize`.
     db.close().await;

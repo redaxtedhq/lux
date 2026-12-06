@@ -13,7 +13,7 @@
 //! Variants are added here as endpoints need them.
 
 use axum::Json;
-use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -53,9 +53,19 @@ pub enum ApiError {
     #[error("no scan has this id")]
     ScanNotFound,
 
-    /// Only one job runs at a time.
-    #[error("another scan is running")]
+    /// Only one job runs at a time: starting one while a scan runs.
+    #[error("a scan is running")]
     ScanRunning,
+
+    /// Starting a job while the audits run.
+    #[error("the audits are running")]
+    AuditRunning,
+
+    #[error("there's no audit by this name")]
+    AuditNotFound,
+
+    #[error("no audit run has this id")]
+    AuditRunNotFound,
 
     /// Starting a job while the server stops.
     #[error("the server is shutting down")]
@@ -78,15 +88,18 @@ pub enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
-            Self::RouteNotFound | Self::LibraryNotFound | Self::ScanNotFound => {
-                StatusCode::NOT_FOUND
-            }
+            Self::RouteNotFound
+            | Self::LibraryNotFound
+            | Self::ScanNotFound
+            | Self::AuditNotFound
+            | Self::AuditRunNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
             Self::LibraryScanning
             | Self::LibraryDisabled
             | Self::NoEnabledLibraries
             | Self::ScanRunning
-            | Self::ScanFinished => StatusCode::CONFLICT,
+            | Self::ScanFinished
+            | Self::AuditRunning => StatusCode::CONFLICT,
             Self::InvalidRequest { status, .. } => *status,
             Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
@@ -106,6 +119,9 @@ impl ApiError {
             Self::ScanNotFound => "scan_not_found",
             Self::ScanRunning => "scan_running",
             Self::ScanFinished => "scan_finished",
+            Self::AuditRunning => "audit_running",
+            Self::AuditNotFound => "audit_not_found",
+            Self::AuditRunNotFound => "audit_run_not_found",
             Self::ShuttingDown => "shutting_down",
             Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",
@@ -159,6 +175,15 @@ impl From<SaveError> for ApiError {
 
 impl From<JsonRejection> for ApiError {
     fn from(rejection: JsonRejection) -> Self {
+        Self::InvalidRequest {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
         Self::InvalidRequest {
             status: rejection.status(),
             message: rejection.body_text(),

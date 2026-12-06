@@ -10,7 +10,8 @@
 
 use tokio::sync::broadcast;
 
-use crate::ids::{LibraryId, LibraryScanId, ScanId};
+use crate::audits::AuditRunStatus;
+use crate::ids::{AuditRunId, LibraryId, LibraryScanId, ScanId};
 use crate::scans::{LibraryScanStatus, ScanStatus};
 
 /// A listener that falls this far behind skips ahead, rather than holding up
@@ -38,6 +39,14 @@ pub enum Event {
     ScanFinished {
         scan_id: ScanId,
         status: ScanStatus,
+    },
+    AuditRunStarted {
+        audit_run_id: AuditRunId,
+    },
+    /// Recorded, with its findings if it completed; another job can start.
+    AuditRunFinished {
+        audit_run_id: AuditRunId,
+        status: AuditRunStatus,
     },
 }
 

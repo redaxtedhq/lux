@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
+use lux::audits::{Audit, AuditRun, AuditRunStatus, Finding, Overview, RULES};
 use lux::http::{ApiError, Health};
 use lux::libraries::{Library, LibraryFields};
+use lux::pagination::Page;
 use lux::scans::{FileCounts, LibraryScan, LibraryScanStatus, Scan, ScanStatus, StartScan};
 use lux::timestamp::Timestamp;
 use lux::validation::FieldErrors;
@@ -91,8 +93,24 @@ async fn fixtures() -> Vec<Fixture> {
                 library_id: Some(id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51")),
             },
         ),
+        response("audits", &audits()),
+        response(
+            "audits-never-run",
+            &Overview {
+                last_run: None,
+                is_outdated: false,
+                audits: RULES.iter().map(|rule| audit(rule.slug, None)).collect(),
+            },
+        ),
+        response("audit", &audit("truehd-without-eac3", Some(2))),
+        response("audit-findings", &findings()),
+        response("audit-run-running", &running_audit_run()),
+        response("audit-run-failed", &failed_audit_run()),
+        response("no-active-audit-run", &None::<AuditRun>),
         error("error-library-not-found", ApiError::LibraryNotFound).await,
         error("error-scan-running", ApiError::ScanRunning).await,
+        error("error-audit-running", ApiError::AuditRunning).await,
+        error("error-audit-not-found", ApiError::AuditNotFound).await,
         error(
             "error-validation-failed",
             ApiError::ValidationFailed(fields),
@@ -188,6 +206,85 @@ fn finished_scan() -> Scan {
                 ..FileCounts::default()
             },
         }],
+    }
+}
+
+/// Every audit, after a run that found some files, with files probed since.
+fn audits() -> Overview {
+    Overview {
+        last_run: Some(AuditRun {
+            id: id("01938f2c-0000-7000-8000-000000000001"),
+            status: AuditRunStatus::Completed,
+            error: None,
+            started_at: Timestamp::from_millis(1_765_012_500_000),
+            finished_at: Some(Timestamp::from_millis(1_765_012_501_234)),
+        }),
+        is_outdated: true,
+        audits: RULES
+            .iter()
+            .zip([0, 0, 1, 2, 0, 14, 3, 0, 5, 2, 1])
+            .map(|(rule, count)| audit(rule.slug, Some(count)))
+            .collect(),
+    }
+}
+
+/// The audit with this slug, as the server describes it.
+fn audit(slug: &str, finding_count: Option<u64>) -> Audit {
+    let rule = RULES
+        .iter()
+        .find(|rule| rule.slug == slug)
+        .expect("a known audit");
+
+    Audit {
+        slug: rule.slug,
+        name: rule.name,
+        description: rule.description,
+        severity: rule.severity,
+        finding_count,
+    }
+}
+
+fn findings() -> Page<Finding> {
+    Page {
+        results: vec![
+            Finding {
+                media_file_id: id("01938f2d-0000-7000-8000-000000000001"),
+                file_name: "Blade Runner 2049 (2017).mkv".into(),
+                path: "/media/movies/Blade Runner 2049 (2017)/Blade Runner 2049 (2017).mkv".into(),
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+                library_name: "Movies".into(),
+            },
+            Finding {
+                media_file_id: id("01938f2d-0000-7000-8000-000000000002"),
+                file_name: "Dune (2021).mkv".into(),
+                path: "/media/movies/Dune (2021)/Dune (2021).mkv".into(),
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+                library_name: "Movies".into(),
+            },
+        ],
+        total: 2,
+        page: 1,
+        page_size: 50,
+    }
+}
+
+fn running_audit_run() -> AuditRun {
+    AuditRun {
+        id: id("01938f2c-0000-7000-8000-000000000002"),
+        status: AuditRunStatus::Running,
+        error: None,
+        started_at: Timestamp::from_millis(1_765_012_600_000),
+        finished_at: None,
+    }
+}
+
+fn failed_audit_run() -> AuditRun {
+    AuditRun {
+        id: id("01938f2c-0000-7000-8000-000000000003"),
+        status: AuditRunStatus::Failed,
+        error: Some("the database failed; the server's log has the details".into()),
+        started_at: Timestamp::from_millis(1_765_012_700_000),
+        finished_at: Some(Timestamp::from_millis(1_765_012_700_042)),
     }
 }
 

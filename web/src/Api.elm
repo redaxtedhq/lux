@@ -2,6 +2,7 @@ module Api exposing
     ( Error(..), Problem, describeError
     , get, post, put, delete
     , expectJson, expectNothing, resolve, problemDecoder
+    , Page, pageDecoder
     , Build, getBuild, buildDecoder
     )
 
@@ -25,6 +26,11 @@ and requests.
 # Responses
 
 @docs expectJson, expectNothing, resolve, problemDecoder
+
+
+# Pages
+
+@docs Page, pageDecoder
 
 
 # Health
@@ -193,6 +199,30 @@ problemDecoder =
             |> Decode.map (Maybe.withDefault Dict.empty)
         )
         (Decode.succeed Nothing)
+
+
+
+-- PAGES
+
+
+{-| One page of a list that grows with the media. `page` counts from 1; a
+page past the end has no results, and `total` counts the whole list.
+-}
+type alias Page a =
+    { results : List a
+    , total : Int
+    , page : Int
+    , pageSize : Int
+    }
+
+
+pageDecoder : Decoder a -> Decoder (Page a)
+pageDecoder resultDecoder =
+    Decode.map4 Page
+        (Decode.field "results" (Decode.list resultDecoder))
+        (Decode.field "total" Decode.int)
+        (Decode.field "page" Decode.int)
+        (Decode.field "pageSize" Decode.int)
 
 
 

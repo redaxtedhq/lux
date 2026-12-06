@@ -76,6 +76,10 @@ id!(
     /// with its id, which is how the ones it didn't find are told apart.
     LibraryScanId
 );
+id!(
+    /// One user-started run of every audit.
+    AuditRunId
+);
 
 #[cfg(test)]
 mod tests {
