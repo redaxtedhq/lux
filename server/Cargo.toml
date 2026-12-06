@@ -29,6 +29,8 @@ tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["catch-panic", "request-id", "timeout", "trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# Full Unicode case folding, for telling library names apart.
+unicase = "2.10.0"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 
 [dev-dependencies]

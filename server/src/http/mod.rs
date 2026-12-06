@@ -2,7 +2,9 @@
 
 mod assets;
 mod error;
+pub mod extract;
 mod health;
+mod libraries;
 mod request_id;
 
 use std::any::Any;
@@ -20,6 +22,7 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 pub use error::ApiError;
+pub use health::Health;
 
 use crate::state::AppState;
 
@@ -39,6 +42,8 @@ pub fn router(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::show))
+        .merge(libraries::routes())
+        .method_not_allowed_fallback(method_not_allowed)
         // Applies to JSON endpoints only. Streaming responses (server events,
         // backup downloads) are mounted outside this router when they arrive.
         .layer(TimeoutLayer::with_status_code(
@@ -50,6 +55,10 @@ fn routes(state: AppState) -> Router {
         .nest("/api", api)
         .fallback(fallback)
         .with_state(state)
+}
+
+async fn method_not_allowed(method: Method) -> ApiError {
+    ApiError::MethodNotAllowed(method)
 }
 
 /// Unmatched API paths get a JSON 404. Everything else belongs to the web app.

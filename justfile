@@ -115,6 +115,10 @@ test-server *args:
 test-web *args:
     cd web && elm-test {{ args }}
 
+# Rewrite the contract fixtures (contract/, web/tests/ContractFixtures.elm) from the server's types
+contract-update:
+    LUX_UPDATE_CONTRACT=1 cargo test --test contract
+
 # ── Housekeeping ──────────────────────────────────────────────────────────
 
 # Remove build output and installed web dependencies

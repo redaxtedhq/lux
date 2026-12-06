@@ -1,0 +1,20 @@
+[
+  {
+    "createdAt": "2025-11-24T16:00:00.000Z",
+    "id": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+    "isEnabled": true,
+    "lastScannedAt": "2025-12-06T09:12:25.678Z",
+    "name": "Movies",
+    "path": "/media/movies",
+    "updatedAt": "2025-11-30T10:53:20.000Z"
+  },
+  {
+    "createdAt": "2025-11-24T16:00:00.000Z",
+    "id": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+    "isEnabled": false,
+    "lastScannedAt": null,
+    "name": "TV shows",
+    "path": "/media/tv",
+    "updatedAt": "2025-11-24T16:00:00.000Z"
+  }
+]

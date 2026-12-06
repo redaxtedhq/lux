@@ -1,21 +1,46 @@
 //! The one error shape every API endpoint returns.
 //!
 //! ```json
-//! { "code": "route_not_found", "message": "no API route matches this path" }
+//! { "code": "library_not_found", "message": "no library has this id", "fields": null }
 //! ```
 //!
-//! `code` is stable and meant for the web app to branch on; `message` is for
-//! humans. Variants are added here as endpoints need them.
+//! - `code` is stable, and is what the web app branches on.
+//! - `message` is for people: a lowercase clause that reads well after
+//!   "Couldn't save the library: ".
+//! - `fields` is `null`, except on `validation_failed`, where it maps each
+//!   invalid field to a sentence to show next to its input.
+//!
+//! Variants are added here as endpoints need them.
 
 use axum::Json;
+use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+
+use crate::libraries::SaveError;
+use crate::validation::FieldErrors;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("no API route matches this path")]
     RouteNotFound,
+
+    #[error("this API route doesn't accept the {0} method")]
+    MethodNotAllowed(axum::http::Method),
+
+    /// A request the web app should never send: a body that isn't the JSON
+    /// the endpoint expects, or a malformed id in the path. The status is the
+    /// one axum chose (400, 415 or 422).
+    #[error("{message}")]
+    InvalidRequest { status: StatusCode, message: String },
+
+    #[error("no library has this id")]
+    LibraryNotFound,
+
+    /// Well-formed values the user should correct.
+    #[error("some fields are invalid")]
+    ValidationFailed(FieldErrors),
 
     /// Details are logged where the failure happened, never sent to the client.
     /// The response's `x-request-id` header finds the log line.
@@ -26,7 +51,10 @@ pub enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
-            Self::RouteNotFound => StatusCode::NOT_FOUND,
+            Self::RouteNotFound | Self::LibraryNotFound => StatusCode::NOT_FOUND,
+            Self::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            Self::InvalidRequest { status, .. } => *status,
+            Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -34,24 +62,72 @@ impl ApiError {
     fn code(&self) -> &'static str {
         match self {
             Self::RouteNotFound => "route_not_found",
+            Self::MethodNotAllowed(_) => "method_not_allowed",
+            Self::InvalidRequest { .. } => "invalid_request",
+            Self::LibraryNotFound => "library_not_found",
+            Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",
         }
     }
 }
 
 #[derive(Serialize)]
-struct ErrorBody {
+struct ErrorBody<'a> {
     code: &'static str,
     message: String,
+    fields: Option<&'a FieldErrors>,
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let fields = match &self {
+            Self::ValidationFailed(fields) => Some(fields),
+            _ => None,
+        };
         let body = ErrorBody {
             code: self.code(),
             message: self.to_string(),
+            fields,
         };
 
         (self.status(), Json(body)).into_response()
+    }
+}
+
+/// A database failure in a request handler. It's logged here, inside the
+/// request's span, so the log line carries the request id.
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!(%error, "database error");
+
+        Self::Internal
+    }
+}
+
+impl From<SaveError> for ApiError {
+    fn from(error: SaveError) -> Self {
+        match error {
+            SaveError::NotFound => Self::LibraryNotFound,
+            SaveError::Invalid(fields) => Self::ValidationFailed(fields),
+            SaveError::Database(error) => error.into(),
+        }
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        Self::InvalidRequest {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        Self::InvalidRequest {
+            status: rejection.status(),
+            message: rejection.body_text(),
+        }
     }
 }

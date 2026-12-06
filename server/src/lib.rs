@@ -14,6 +14,7 @@ pub mod server;
 pub mod state;
 pub mod telemetry;
 pub mod timestamp;
+pub mod validation;
 
 /// The release version, read from `/VERSION` at build time.
 pub const VERSION: &str = env!("LUX_VERSION");

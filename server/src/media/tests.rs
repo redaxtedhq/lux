@@ -522,6 +522,71 @@ async fn test_a_library_that_moves_takes_its_files_with_it() {
     assert_search_index_matches(&pool).await;
 }
 
+/// Moves library "Movies" (at `/media/movies`) to `path`, and returns its
+/// files' paths afterwards.
+async fn move_movies(pool: &SqlitePool, movies: LibraryId, path: &str) -> Vec<String> {
+    let fields = LibraryFields {
+        name: "Movies".into(),
+        path: path.into(),
+        is_enabled: true,
+    };
+    libraries::update(pool, movies, &fields, Timestamp::from_millis(2_000))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut paths: Vec<String> = known_files(pool, movies)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Saved in this order, the first file's rebased path would be the second's
+/// current one: rebasing would trip the unique index halfway through, and
+/// would point the probe at a different file anyway.
+#[tokio::test]
+async fn test_a_library_that_narrows_keeps_only_the_files_inside() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_aac_mp4");
+    for path in [
+        "/media/movies/a.mkv",
+        "/media/movies/4k/a.mkv",
+        "/media/movies/4k-extras/b.mkv",
+    ] {
+        save_probed(&pool, &found(movies, path, 1), &probed(&output, 1_000))
+            .await
+            .unwrap();
+    }
+
+    let paths = move_movies(&pool, movies, "/media/movies/4k").await;
+
+    assert_eq!(paths, ["/media/movies/4k/a.mkv"]);
+    assert_search_index_matches(&pool).await;
+}
+
+#[tokio::test]
+async fn test_a_library_that_widens_keeps_its_files_where_they_are() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_aac_mp4");
+    save_probed(
+        &pool,
+        &found(movies, "/media/movies/sub/a.mkv", 1),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+
+    let paths = move_movies(&pool, movies, "/media").await;
+
+    assert_eq!(paths, ["/media/movies/sub/a.mkv"]);
+}
+
 #[tokio::test]
 async fn test_search() {
     let pool = db::open_in_memory().await.unwrap();

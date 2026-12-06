@@ -1,0 +1,250 @@
+//! Contract fixtures: the JSON the API sends and accepts, rendered with fixed
+//! data from the same types and code its handlers use.
+//!
+//! They're written twice: to `contract/*.json`, for people to read, and as
+//! string constants in `web/tests/ContractFixtures.elm`, where the web app's
+//! tests check that its hand-written decoders accept them and its encoders
+//! produce them. A change to the API's shape changes these files, so it shows
+//! up in review.
+//!
+//! This test fails when the files are out of date. `just contract-update`
+//! rewrites them; then update the Elm decoders to match.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use axum::response::IntoResponse;
+use http_body_util::BodyExt;
+use lux::http::{ApiError, Health};
+use lux::ids::LibraryId;
+use lux::libraries::{Library, LibraryFields};
+use lux::timestamp::Timestamp;
+use lux::validation::FieldErrors;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+const UPDATE_VAR: &str = "LUX_UPDATE_CONTRACT";
+
+struct Fixture {
+    /// kebab-case: the file is `contract/<name>.json`, and the Elm constant is
+    /// the camelCase of it.
+    name: &'static str,
+    json: Value,
+}
+
+async fn fixtures() -> Vec<Fixture> {
+    let mut fields = FieldErrors::new();
+    fields.add("name", "Another library is already named “Movies”.");
+    fields.add(
+        "path",
+        "No directory exists at this path. Is the share mounted?",
+    );
+
+    vec![
+        response(
+            "health",
+            &Health {
+                version: "2026.12.06-1".into(),
+                commit: "8e17fbf".into(),
+                ffprobe_version: "7.1.1".into(),
+            },
+        ),
+        response(
+            "libraries",
+            &vec![
+                Library {
+                    id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+                    name: "Movies".into(),
+                    path: "/media/movies".into(),
+                    is_enabled: true,
+                    last_scanned_at: Some(Timestamp::from_millis(1_765_012_345_678)),
+                    created_at: Timestamp::from_millis(1_764_000_000_000),
+                    updated_at: Timestamp::from_millis(1_764_500_000_000),
+                },
+                Library {
+                    id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52"),
+                    name: "TV shows".into(),
+                    path: "/media/tv".into(),
+                    is_enabled: false,
+                    last_scanned_at: None,
+                    created_at: Timestamp::from_millis(1_764_000_000_000),
+                    updated_at: Timestamp::from_millis(1_764_000_000_000),
+                },
+            ],
+        ),
+        request(
+            "library-fields",
+            &LibraryFields {
+                name: "Movies".into(),
+                path: "/media/movies".into(),
+                is_enabled: true,
+            },
+        ),
+        error("error-library-not-found", ApiError::LibraryNotFound).await,
+        error(
+            "error-validation-failed",
+            ApiError::ValidationFailed(fields),
+        )
+        .await,
+    ]
+}
+
+fn id(text: &str) -> LibraryId {
+    text.parse().expect("fixture ids are valid")
+}
+
+fn response(name: &'static str, value: &impl Serialize) -> Fixture {
+    Fixture {
+        name,
+        json: serde_json::to_value(value).expect("serializes"),
+    }
+}
+
+/// A request body the web app sends. Rendering it from the type the handler
+/// deserializes, then reading it back, proves the server accepts it.
+fn request<T>(name: &'static str, value: &T) -> Fixture
+where
+    T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let json = serde_json::to_value(value).expect("serializes");
+    let read_back: T = serde_json::from_value(json.clone()).expect("the server accepts it");
+    assert_eq!(&read_back, value, "{name} doesn't survive a round trip");
+
+    Fixture { name, json }
+}
+
+async fn error(name: &'static str, error: ApiError) -> Fixture {
+    let body = error.into_response().into_body();
+    let bytes = body.collect().await.expect("in memory").to_bytes();
+
+    Fixture {
+        name,
+        json: serde_json::from_slice(&bytes).expect("error bodies are JSON"),
+    }
+}
+
+#[tokio::test]
+async fn test_contract_fixtures_are_up_to_date() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let contract_dir = root.join("contract");
+    let elm_module = root.join("web/tests/ContractFixtures.elm");
+    let fixtures = fixtures().await;
+
+    let mut expected: BTreeMap<PathBuf, String> = fixtures
+        .iter()
+        .map(|fixture| {
+            (
+                contract_dir.join(format!("{}.json", fixture.name)),
+                pretty(&fixture.json),
+            )
+        })
+        .collect();
+    expected.insert(elm_module, elm(&fixtures));
+
+    // Fixtures that are no longer produced would otherwise linger.
+    let stale: Vec<PathBuf> = std::fs::read_dir(&contract_dir)
+        .map(|entries| {
+            entries
+                .map(|entry| entry.expect("readable").path())
+                .filter(|path| !expected.contains_key(path))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if std::env::var_os(UPDATE_VAR).is_some_and(|value| !value.is_empty()) {
+        std::fs::create_dir_all(&contract_dir).expect("contract/ is writable");
+        for (path, contents) in &expected {
+            std::fs::write(path, contents).expect("writable");
+        }
+        for path in &stale {
+            std::fs::remove_file(path).expect("removable");
+        }
+        return;
+    }
+
+    let mut problems: Vec<String> = expected
+        .iter()
+        .filter(|(path, contents)| std::fs::read_to_string(path).ok().as_ref() != Some(*contents))
+        .map(|(path, _)| format!("out of date: {}", display(&root, path)))
+        .collect();
+    problems.extend(
+        stale
+            .iter()
+            .map(|path| format!("no longer produced: {}", display(&root, path))),
+    );
+
+    assert!(
+        problems.is_empty(),
+        "{}\n\nRun `just contract-update`, review the diff, and update the Elm decoders to match.",
+        problems.join("\n")
+    );
+}
+
+fn pretty(json: &Value) -> String {
+    let mut text = serde_json::to_string_pretty(json).expect("serializes");
+    text.push('\n');
+    text
+}
+
+fn display(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// An Elm module with each fixture as a `String` constant, laid out the way
+/// `elm-format` would.
+fn elm(fixtures: &[Fixture]) -> String {
+    let mut names: Vec<(String, &Fixture)> = fixtures
+        .iter()
+        .map(|fixture| (camel_case(fixture.name), fixture))
+        .collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let exposing = names
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join("\n    , ");
+
+    let mut module = format!(
+        "module ContractFixtures exposing\n    ( {exposing}\n    )\n\n\
+         {{-| The JSON the server sends and accepts, from `contract/`.\n\n\
+         Generated by `server/tests/contract.rs`: run `just contract-update`\n\
+         instead of editing this file.\n\n\
+         -}}\n"
+    );
+
+    for (name, fixture) in names {
+        let json = pretty(&fixture.json);
+        // Elm's string escapes are a superset of JSON's, so only the backslash
+        // needs escaping. Pretty JSON never contains three quotes in a row.
+        let json = json.trim_end().replace('\\', "\\\\");
+        assert!(
+            !json.contains("\"\"\""),
+            "{} can't be an Elm string",
+            fixture.name
+        );
+
+        module.push_str(&format!(
+            "\n\n{name} : String\n{name} =\n    \"\"\"{json}\"\"\"\n"
+        ));
+    }
+
+    module
+}
+
+fn camel_case(kebab: &str) -> String {
+    let mut words = kebab.split('-');
+    let mut name = words.next().unwrap_or_default().to_owned();
+    for word in words {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            name.extend(first.to_uppercase());
+            name.push_str(chars.as_str());
+        }
+    }
+    name
+}
