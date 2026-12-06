@@ -12,6 +12,8 @@
 
 -- A directory the user wants scanned. Libraries can't nest; that's checked by
 -- the application, which also normalizes `path` (absolute, no trailing slash).
+-- NOCASE folds ASCII letters only, so "Été" and "été" are different names
+-- here; the application compares names with full Unicode case folding.
 CREATE TABLE libraries (
     id              TEXT    NOT NULL PRIMARY KEY,
     name            TEXT    NOT NULL COLLATE NOCASE UNIQUE,
@@ -32,25 +34,27 @@ CREATE TABLE libraries (
 -- - `size_bytes` and `modified_at` (the file's mtime) are its fingerprint:
 --   when either changes, the file is probed again.
 -- - `probed_at` is the latest probe attempt, successful or not.
--- - `last_seen_at` is when a scan last found the file. It's bookkeeping, so
---   setting it doesn't touch `updated_at`. Once a library scan completes, the
---   library's files not seen since it started are gone, and are deleted.
+-- - `last_seen_scan_id` is the library scan that last found the file. Once a
+--   library scan completes, the library's files it didn't mark are gone, and
+--   are deleted. A marker rather than a time, so a clock that steps backwards
+--   can't make a file just seen look stale. It's bookkeeping, so setting it
+--   doesn't touch `updated_at`.
 CREATE TABLE media_files (
-    seq          INTEGER PRIMARY KEY,
-    id           TEXT    NOT NULL UNIQUE,
-    library_id   TEXT    NOT NULL REFERENCES libraries (id) ON DELETE CASCADE,
-    path         TEXT    NOT NULL UNIQUE,
-    name         TEXT    GENERATED ALWAYS AS (substr(path, length(rtrim(path, replace(path, '/', ''))) + 1)) VIRTUAL,
-    size_bytes   INTEGER NOT NULL CHECK (size_bytes >= 0),
-    modified_at  INTEGER NOT NULL,
-    probe_error  TEXT,
-    probed_at    INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL,
-    created_at   INTEGER NOT NULL,
-    updated_at   INTEGER NOT NULL
+    seq               INTEGER PRIMARY KEY,
+    id                TEXT    NOT NULL UNIQUE,
+    library_id        TEXT    NOT NULL REFERENCES libraries (id) ON DELETE CASCADE,
+    path              TEXT    NOT NULL UNIQUE,
+    name              TEXT    GENERATED ALWAYS AS (substr(path, length(rtrim(path, replace(path, '/', ''))) + 1)) VIRTUAL,
+    size_bytes        INTEGER NOT NULL CHECK (size_bytes >= 0),
+    modified_at       INTEGER NOT NULL,
+    probe_error       TEXT,
+    probed_at         INTEGER NOT NULL,
+    last_seen_scan_id TEXT    NOT NULL,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
 ) STRICT;
 
-CREATE INDEX media_files_library_id_last_seen_at ON media_files (library_id, last_seen_at);
+CREATE INDEX media_files_library_id_last_seen_scan_id ON media_files (library_id, last_seen_scan_id);
 
 -- What the latest successful probe of a media file found. Only the latest is
 -- kept: a re-probe replaces it, and a failed probe removes it. Deleting a

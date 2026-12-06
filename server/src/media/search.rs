@@ -45,16 +45,18 @@ pub async fn search(
 }
 
 /// Turns what someone typed into an FTS5 query that can't be a syntax error:
-/// each whitespace-separated word becomes a quoted prefix phrase (`"matrix"*`),
+/// each word (split on whitespace) becomes a quoted prefix phrase (`"matrix"*`),
 /// and the phrases are ANDed. Quoting means FTS5 operators (`AND`, `NEAR`, `-`,
 /// `^`, column filters) are searched for as text instead of interpreted, and
 /// punctuation inside a word splits it the way it splits file names
 /// (`the.matrix` is the phrase "the matrix").
 ///
-/// Words with no letters or digits are dropped: they'd be empty phrases.
+/// Words with no letters or digits are dropped: they'd be empty phrases. NUL
+/// separates words like whitespace does, because FTS5 reads it as the end of
+/// the query and would see an unterminated quote.
 fn match_expression(text: &str) -> Option<String> {
     let phrases: Vec<String> = text
-        .split_whitespace()
+        .split(|c: char| c.is_whitespace() || c == '\0')
         .filter(|word| word.chars().any(char::is_alphanumeric))
         .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
         .collect();
@@ -78,6 +80,10 @@ mod tests {
             Some("\"say\"* \"\"\"hi\"\"\"*")
         );
         assert_eq!(match_expression("- ^ \" *"), None);
+        assert_eq!(
+            match_expression("\0heat\0wave\0").as_deref(),
+            Some("\"heat\"* \"wave\"*")
+        );
         assert_eq!(match_expression(""), None);
     }
 }

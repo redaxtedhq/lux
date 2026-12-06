@@ -1,7 +1,8 @@
 //! Libraries: the directories the user wants scanned.
 //!
-//! Plain functions over a pool. Validation (absolute paths, no nesting) is the
-//! caller's job; the database enforces only uniqueness of names and paths.
+//! Plain functions over a pool. Validation (normalized absolute paths, no
+//! nesting, names unique under Unicode case folding) is the caller's job; the
+//! database enforces only unique paths, and names unique ignoring ASCII case.
 
 use sqlx::SqlitePool;
 
@@ -28,7 +29,7 @@ pub struct LibraryFields {
     pub is_enabled: bool,
 }
 
-/// Ordered by name, ignoring case.
+/// Ordered by name, ignoring ASCII case.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<Library>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, name, path, is_enabled, last_scanned_at, created_at, updated_at \
@@ -48,8 +49,8 @@ pub async fn find(pool: &SqlitePool, id: LibraryId) -> Result<Option<Library>, s
     .await
 }
 
-/// Fails with a unique-constraint violation if the name (ignoring case) or the
-/// path is taken.
+/// Fails with a unique-constraint violation if the name (ignoring ASCII case)
+/// or the path is taken.
 pub async fn insert(
     pool: &SqlitePool,
     fields: &LibraryFields,
@@ -71,13 +72,28 @@ pub async fn insert(
 
 /// `None` if there's no such library. Fails like [`insert`] on a taken name or
 /// path.
+///
+/// A new path takes the library's files with it: each keeps its path relative
+/// to the library. If they're the same files (a share mounted somewhere new),
+/// the next scan finds them unchanged and doesn't probe them again; if not, it
+/// probes or sweeps them like any other change.
 pub async fn update(
     pool: &SqlitePool,
     id: LibraryId,
     fields: &LibraryFields,
     now: Timestamp,
 ) -> Result<Option<Library>, sqlx::Error> {
-    sqlx::query_as(
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let old_path: Option<String> = sqlx::query_scalar("SELECT path FROM libraries WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(old_path) = old_path else {
+        return Ok(None);
+    };
+
+    let library = sqlx::query_as(
         "UPDATE libraries SET name = ?1, path = ?2, is_enabled = ?3, updated_at = ?4 \
          WHERE id = ?5 \
          RETURNING id, name, path, is_enabled, last_scanned_at, created_at, updated_at",
@@ -87,8 +103,25 @@ pub async fn update(
     .bind(fields.is_enabled)
     .bind(now)
     .bind(id)
-    .fetch_optional(pool)
-    .await
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if old_path != fields.path {
+        sqlx::query(
+            "UPDATE media_files SET path = ?1 || substr(path, length(?2) + 1), updated_at = ?3 \
+             WHERE library_id = ?4",
+        )
+        .bind(&fields.path)
+        .bind(&old_path)
+        .bind(now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+
+    Ok(Some(library))
 }
 
 /// Deletes the library and, with it, its media files. `false` if there was no
@@ -141,7 +174,7 @@ mod tests {
         assert_eq!(find(&pool, movies.id).await.unwrap(), Some(movies.clone()));
         assert_eq!(find(&pool, LibraryId::generate()).await.unwrap(), None);
 
-        // Ordered by name, ignoring case.
+        // Ordered by name, ignoring ASCII case.
         assert_eq!(list(&pool).await.unwrap(), [anime, movies]);
     }
 

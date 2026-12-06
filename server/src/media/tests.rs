@@ -34,9 +34,20 @@ async fn library(pool: &SqlitePool, name: &str) -> LibraryId {
         .id
 }
 
+/// Found by a library scan nothing else shares, for tests that don't sweep.
 fn found(library_id: LibraryId, path: &str, size_bytes: i64) -> FoundFile<'_> {
+    found_by(LibraryScanId::generate(), library_id, path, size_bytes)
+}
+
+fn found_by(
+    scan_id: LibraryScanId,
+    library_id: LibraryId,
+    path: &str,
+    size_bytes: i64,
+) -> FoundFile<'_> {
     FoundFile {
         library_id,
+        scan_id,
         path,
         fingerprint: Fingerprint {
             size_bytes,
@@ -312,44 +323,103 @@ async fn test_sweeping_deletes_only_the_librarys_unseen_files() {
     let shows = library(&pool, "Shows").await;
     let output = fixture("h264_aac_mp4");
 
-    // All probed at 1000, by an earlier scan.
+    // An earlier scan found all of these.
+    let earlier = LibraryScanId::generate();
     let mut ids = Vec::new();
     for (library_id, path) in [
         (movies, "/media/movies/kept.mkv"),
+        (movies, "/media/movies/changed.mkv"),
         (movies, "/media/movies/gone.mkv"),
         (shows, "/media/shows/untouched.mkv"),
     ] {
-        let id = save_probed(&pool, &found(library_id, path, 1), &probed(&output, 1_000))
-            .await
-            .unwrap();
-        ids.push(id);
+        let file = found_by(earlier, library_id, path, 1);
+        ids.push(
+            save_probed(&pool, &file, &probed(&output, 1_000))
+                .await
+                .unwrap(),
+        );
     }
 
-    // A scan of Movies starts at 2000 and finds only `kept.mkv`, unchanged.
-    let scan_started = Timestamp::from_millis(2_000);
-    assert_eq!(
-        mark_seen(&pool, &[ids[0]], Timestamp::from_millis(2_500))
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(mark_seen(&pool, &[], scan_started).await.unwrap(), 0);
+    // This scan of Movies finds `kept.mkv` unchanged and `changed.mkv`
+    // changed, and doesn't find `gone.mkv`.
+    let scan = LibraryScanId::generate();
+    assert_eq!(mark_seen(&pool, scan, &[ids[0]]).await.unwrap(), 1);
+    assert_eq!(mark_seen(&pool, scan, &[]).await.unwrap(), 0);
+    let changed = found_by(scan, movies, "/media/movies/changed.mkv", 2);
+    save_probed(&pool, &changed, &probed(&output, 2_000))
+        .await
+        .unwrap();
 
-    let swept = sweep_unseen(&pool, movies, scan_started).await.unwrap();
+    let sweep = sweep_unseen(&pool, movies, scan, 2).await.unwrap();
 
-    assert_eq!(swept, 1);
-    let movies_left: Vec<String> = known_files(&pool, movies)
+    assert_eq!(sweep, Sweep::Swept(1));
+    let mut movies_left: Vec<String> = known_files(&pool, movies)
         .await
         .unwrap()
         .into_iter()
         .map(|file| file.path)
         .collect();
-    assert_eq!(movies_left, ["/media/movies/kept.mkv"]);
+    movies_left.sort();
+    assert_eq!(
+        movies_left,
+        ["/media/movies/changed.mkv", "/media/movies/kept.mkv"]
+    );
     assert_eq!(known_files(&pool, shows).await.unwrap().len(), 1);
     // The deleted file's probe and streams went with it.
-    assert_eq!(count(&pool, "probes", ids[1]).await, 0);
-    assert_eq!(count(&pool, "audio_streams", ids[1]).await, 0);
+    assert_eq!(count(&pool, "probes", ids[2]).await, 0);
+    assert_eq!(count(&pool, "audio_streams", ids[2]).await, 0);
     assert_search_index_matches(&pool).await;
+}
+
+/// An unmounted share looks like an empty directory: the walk completes and
+/// finds nothing. That must not wipe the library.
+#[tokio::test]
+async fn test_a_walk_that_found_nothing_never_sweeps_stored_files() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_aac_mp4");
+    for path in ["/media/movies/a.mkv", "/media/movies/b.mkv"] {
+        save_probed(&pool, &found(movies, path, 1), &probed(&output, 1_000))
+            .await
+            .unwrap();
+    }
+
+    let sweep = sweep_unseen(&pool, movies, LibraryScanId::generate(), 0)
+        .await
+        .unwrap();
+
+    assert_eq!(sweep, Sweep::Skipped { stored: 2 });
+    assert_eq!(known_files(&pool, movies).await.unwrap().len(), 2);
+
+    // An empty library that's still empty is fine.
+    let empty = library(&pool, "Empty").await;
+    let sweep = sweep_unseen(&pool, empty, LibraryScanId::generate(), 0)
+        .await
+        .unwrap();
+    assert_eq!(sweep, Sweep::Swept(0));
+}
+
+/// What a scan marked is what it keeps, whatever the clock did in between.
+#[tokio::test]
+async fn test_a_file_seen_by_the_scan_is_kept_even_if_the_clock_went_backwards() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_aac_mp4");
+    let path = "/media/movies/movie.mkv";
+    save_probed(&pool, &found(movies, path, 1), &probed(&output, 5_000))
+        .await
+        .unwrap();
+
+    let scan = LibraryScanId::generate();
+    let file = found_by(scan, movies, path, 2);
+    save_probed(&pool, &file, &probed(&output, 1_000))
+        .await
+        .unwrap();
+
+    let sweep = sweep_unseen(&pool, movies, scan, 1).await.unwrap();
+
+    assert_eq!(sweep, Sweep::Swept(0));
+    assert_eq!(known_files(&pool, movies).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -379,24 +449,76 @@ async fn test_deleting_a_library_deletes_everything_under_it() {
     assert_search_index_matches(&pool).await;
 }
 
+/// A scan of one library never touches another's files.
 #[tokio::test]
-async fn test_a_path_claimed_by_another_library_moves_to_it() {
+async fn test_a_path_owned_by_another_library_is_refused() {
     let pool = db::open_in_memory().await.unwrap();
-    let old = library(&pool, "Old").await;
-    let new = library(&pool, "New").await;
+    let owner = library(&pool, "Owner").await;
+    let other = library(&pool, "Other").await;
+    let output = fixture("h264_ac3_5_1_eng");
+    let path = "/media/owner/movie.mkv";
+    let id = save_probed(&pool, &found(owner, path, 1), &probed(&output, 1_000))
+        .await
+        .unwrap();
+
+    let probed_error = save_probed(&pool, &found(other, path, 2), &probed(&output, 2_000))
+        .await
+        .unwrap_err();
+    let failed_error = save_failed(
+        &pool,
+        &found(other, path, 2),
+        "boom",
+        Timestamp::from_millis(2_000),
+    )
+    .await
+    .unwrap_err();
+
+    for error in [probed_error, failed_error] {
+        assert!(
+            matches!(&error, SaveError::OwnedByAnotherLibrary { path: p } if p == path),
+            "{error:?}"
+        );
+    }
+    let owned = known_files(&pool, owner).await.unwrap();
+    assert_eq!((owned[0].id, owned[0].fingerprint.size_bytes), (id, 1));
+    assert_eq!(owned[0].parser_version, Some(PARSER_VERSION));
+    assert_eq!(count(&pool, "audio_streams", id).await, 4);
+    assert!(known_files(&pool, other).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_a_library_that_moves_takes_its_files_with_it() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
     let output = fixture("h264_aac_mp4");
-    let path = "/media/shared/movie.mkv";
+    let id = save_probed(
+        &pool,
+        &found(movies, "/media/movies/Heat (1995)/Heat.mkv", 1),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
 
-    let id = save_probed(&pool, &found(old, path, 1), &probed(&output, 1_000))
+    let fields = LibraryFields {
+        name: "Movies".into(),
+        path: "/mnt/nas/films".into(),
+        is_enabled: true,
+    };
+    libraries::update(&pool, movies, &fields, Timestamp::from_millis(2_000))
         .await
-        .unwrap();
-    let again = save_probed(&pool, &found(new, path, 1), &probed(&output, 2_000))
-        .await
+        .unwrap()
         .unwrap();
 
-    assert_eq!(again, id);
-    assert!(known_files(&pool, old).await.unwrap().is_empty());
-    assert_eq!(known_files(&pool, new).await.unwrap().len(), 1);
+    let known = known_files(&pool, movies).await.unwrap();
+    assert_eq!(known[0].id, id);
+    assert_eq!(known[0].path, "/mnt/nas/films/Heat (1995)/Heat.mkv");
+    // Still probed, so an unchanged file isn't probed again.
+    assert_eq!(known[0].parser_version, Some(PARSER_VERSION));
+    assert_eq!(
+        search(&pool, "films heat", 10).await.unwrap()[0].path,
+        "/mnt/nas/films/Heat (1995)/Heat.mkv"
+    );
+    assert!(search(&pool, "movies heat", 10).await.unwrap().is_empty());
     assert_search_index_matches(&pool).await;
 }
 
@@ -441,6 +563,10 @@ async fn test_search() {
     assert!(search(&pool, "heat NOT", 10).await.unwrap().is_empty());
     assert!(search(&pool, "name:heat", 10).await.unwrap().is_empty());
     assert!(search(&pool, "\"", 10).await.unwrap().is_empty());
+    // NUL ends an FTS5 query; it separates words instead.
+    assert_eq!(search(&pool, "\0heat\0", 10).await.unwrap().len(), 1);
+    assert_eq!(search(&pool, "ma\0trix", 10).await.unwrap().len(), 0);
+    assert!(search(&pool, "\0", 10).await.unwrap().is_empty());
     assert_eq!(search(&pool, "mkv", 2).await.unwrap().len(), 2);
 
     let hit = &search(&pool, "heat", 10).await.unwrap()[0];
