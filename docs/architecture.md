@@ -591,10 +591,24 @@ scan that finishes first fails the test with that reason. It removes the
 container, the volume and the temp dir however it ends. It needs only Docker, curl and bash, and ffmpeg on `PATH`
 or in an image (`LUX_SMOKE_FFMPEG_IMAGE`). JSON fields are picked out with `grep`, since the API's JSON is compact.
 
-**CI** builds the image for linux/amd64 and smoke-tests it in its own job (`:docker: Image`), on the hosted agent's
-own image, which has Docker, with ffmpeg from the CI server image. Layers are cached in the hosted registry
-(`lux-image-cache`, every stage's, through a BuildKit container builder), so the ffprobe stage and the Rust
-dependencies are rebuilt only when they change. Nothing is pushed anywhere else.
+**CI** builds the image for linux/amd64 and smoke-tests it (`.buildkite/scripts/image.sh`), but not on every build:
+
+- **On a release.** A release is a tag `v<VERSION>` (`v2026.12.07-1`) on the commit that set `/VERSION`; its build
+  runs `:docker: Image (release)`, which first checks that the tag is `v` plus `/VERSION` and that `/VERSION` is a
+  release (`YYYY.MM.DD-N`, not `unreleased`). When publishing comes, it belongs in that job, after the smoke test,
+  pushing the image that passed it rather than a rebuild: what's released is what was tested.
+- **When the image's own files change** (`Dockerfile`, `.dockerignore`, `docker/`, `image.sh`): `:docker: Image`,
+  through `if_changed`, which the agent applies when `bootstrap.sh` uploads the steps. So a change that breaks the
+  build is caught on its pull request, not at the next release.
+
+A server change that only misbehaves in the container (startup, shutdown, configuration, probing) isn't caught until
+the release, unless whoever makes it runs `just docker-smoke`, as AGENTS.md asks. Building the image on every build
+would catch it sooner, for a few minutes of every build; that was judged not worth it.
+
+The job runs on the hosted agent's own image, which has Docker, with ffmpeg from the CI server image. Layers are
+cached in the hosted registry (`lux-image-cache`, every stage's, through a BuildKit container builder), so the
+ffprobe stage and the Rust dependencies are rebuilt only when they change. Nothing is pushed anywhere else. Tag
+builds need the Buildkite pipeline to build tags, which is a setting of the pipeline, outside this repository.
 
 The image builds natively for whichever platform builds it. arm64 is built and smoke-tested on Apple silicon by
 hand; CI builds only amd64, which is what Unraid runs.
@@ -602,7 +616,7 @@ hand; CI builds only amd64, which is what Unraid runs.
 Deferred, with reasons:
 
 - **Publishing** (to GHCR, say, tagged with `/VERSION` and `latest`) waits for a first release; until then users
-  build the image. It would need a registry token in Buildkite, and a rule for when a build publishes.
+  build the image. It would need a registry token in Buildkite; the release job is where it goes (see above).
 - **An Unraid template** needs a published image to point at. The README describes the fields to fill in instead.
 - **arm64 in CI**: only by hand for now. Natively it would need an arm64 queue and a manifest that joins the two;
   under emulation, compiling ffprobe and Lūx is slow, and emulation can hide failures.

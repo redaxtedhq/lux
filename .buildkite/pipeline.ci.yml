@@ -43,8 +43,24 @@ steps:
         - exit_status: -1
           limit: 2
 
-  # No image: the hosted agent's own, which has Docker.
+  # The Docker image, built and smoke-tested (image.sh). Not on every build:
+  # on a release, which is a tag v<VERSION> (image.sh checks it matches
+  # /VERSION), and on other builds only when the image's own files change.
+  # Both run on the hosted agent's own image, which has Docker.
+  - label: ":docker: Image (release)"
+    if: build.tag =~ /^v/
+    command: .buildkite/scripts/image.sh
+    env:
+      LUX_SMOKE_FFMPEG_IMAGE: "${CI_SERVER_IMAGE}"
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 2
+
   - label: ":docker: Image"
+    if: build.tag == null
+    # Applied by the agent when bootstrap.sh uploads this file.
+    if_changed: "{Dockerfile,.dockerignore,docker/**,.buildkite/scripts/image.sh}"
     command: .buildkite/scripts/image.sh
     env:
       LUX_SMOKE_FFMPEG_IMAGE: "${CI_SERVER_IMAGE}"

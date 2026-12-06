@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the Docker image for linux/amd64 and smoke-tests it. Nothing is
-# published: the image only lives on this agent.
+# Builds the Docker image for linux/amd64 and smoke-tests it: on a release
+# (a tag v<VERSION>), and when the image's files change (pipeline.ci.yml).
+# Nothing is published yet: the image only lives on this agent. Publishing
+# belongs after the smoke test, pushing the image that passed it.
+
+# A release's tag must name the version the build stamps in: v<VERSION>.
+if [[ -n "${BUILDKITE_TAG:-}" ]]; then
+  version="$(tr -d '[:space:]' <VERSION)"
+  if [[ ! "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+$ ]]; then
+    echo "The tag is $BUILDKITE_TAG, but /VERSION is \"$version\", not a release (YYYY.MM.DD-N)" >&2
+    exit 1
+  fi
+  if [[ "$BUILDKITE_TAG" != "v$version" ]]; then
+    echo "The tag is $BUILDKITE_TAG, but /VERSION is $version: tag the release v$version" >&2
+    exit 1
+  fi
+  echo "Release $version"
+fi
 
 registry="${BUILDKITE_HOSTED_REGISTRY_URL:?run this on a Buildkite hosted agent}"
-image="lux:ci-${BUILDKITE_BUILD_NUMBER:-local}"
+image="lux:${version:-ci-${BUILDKITE_BUILD_NUMBER:-local}}"
 # --pull: the newest base images, as the README's upgrade steps build with.
 # Layers, the ffprobe build and the Rust dependencies above all, are cached in
 # the hosted registry between builds. Exporting every stage's layers (mode=max)

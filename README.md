@@ -181,5 +181,12 @@ just docker-build   # the image, as lux:local, for this machine's platform
 just docker-smoke   # build it, then scan generated media in it and stop it mid-scan
 ```
 
+CI builds and smoke-tests the image only for a release, or when the image's own files change. To release, set
+`/VERSION` to the date-based version (`YYYY.MM.DD-N`), merge it, and push a tag `v` plus that version on the merge:
+
+```sh
+git tag --sign v2026.12.07-1 -m "Lūx 2026.12.07-1" && git push origin v2026.12.07-1
+```
+
 [`AGENTS.md`](AGENTS.md) is the contributor's guide, and [`docs/architecture.md`](docs/architecture.md) holds the
 design and the decisions behind it.
