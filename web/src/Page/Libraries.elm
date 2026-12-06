@@ -1,4 +1,4 @@
-module Page.Libraries exposing (Dialog, Model, Msg, Remote, ScanRequest, init, subscriptions, update, view)
+module Page.Libraries exposing (Dialog, Model, Msg, ScanRequest, init, subscriptions, update, view)
 
 {-| Lists the libraries; adds, edits and removes them; and scans them.
 
@@ -22,7 +22,9 @@ import Html exposing (Html, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, autofocus, class, disabled, id, novalidate, type_)
 import Html.Events exposing (onClick, onSubmit)
 import Iso8601
+import Remote exposing (Remote(..))
 import Time
+import Ui.Badge as Badge
 import Ui.Button as Button
 import Ui.Dialog as Dialog
 import Ui.Field as Field
@@ -59,12 +61,6 @@ type ScanRequest
     = NoScanRequest
     | Starting
     | Cancelling
-
-
-type Remote a
-    = Loading
-    | Failed Api.Error
-    | Loaded a
 
 
 type Dialog
@@ -636,12 +632,12 @@ viewLibrary zone model library =
             [ div [ class "flex items-center gap-x-3" ]
                 [ p [ class "text-sm/6 font-semibold text-gray-900" ] [ text library.name ]
                 , if library.isEnabled then
-                    badge "bg-green-50 text-green-700 ring-green-600/20" "Enabled"
+                    Badge.view Badge.Green "Enabled"
 
                   else
-                    badge "bg-gray-50 text-gray-600 ring-gray-500/10" "Disabled"
+                    Badge.view Badge.Gray "Disabled"
                 , if isBeingScanned model library then
-                    badge "bg-indigo-50 text-indigo-700 ring-indigo-600/20" "Scanning"
+                    Badge.view Badge.Indigo "Scanning"
 
                   else
                     text ""
@@ -695,12 +691,6 @@ lastScanned zone scannedAt =
 
         Nothing ->
             [ text "Never scanned" ]
-
-
-badge : String -> String -> Html msg
-badge colors label =
-    span [ class "inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset", class colors ]
-        [ text label ]
 
 
 viewForm : Form -> Html Msg

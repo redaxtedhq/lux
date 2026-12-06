@@ -55,7 +55,7 @@ navItem : Maybe Route -> ( Route, String, Icon ) -> Html msg
 navItem current ( route, label, icon ) =
     let
         isCurrent =
-            current == Just route
+            Maybe.map Route.section current == Just route
     in
     li []
         [ a

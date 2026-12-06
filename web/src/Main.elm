@@ -5,6 +5,8 @@ import Browser
 import Browser.Navigation as Navigation
 import Html exposing (Html, p, text)
 import Html.Attributes exposing (class)
+import Page.Audit
+import Page.Audits
 import Page.Libraries
 import Route exposing (Route)
 import Task
@@ -46,6 +48,8 @@ type alias Model =
 -}
 type Page
     = Libraries Page.Libraries.Model
+    | Audits Page.Audits.Model
+    | Audit Page.Audit.Model
     | Static
 
 
@@ -78,6 +82,12 @@ initPage route =
         Just Route.Libraries ->
             Page.Libraries.init |> wrap Libraries LibrariesMsg
 
+        Just Route.Audits ->
+            Page.Audits.init |> wrap Audits AuditsMsg
+
+        Just (Route.Audit audit) ->
+            Page.Audit.init audit |> wrap Audit AuditMsg
+
         _ ->
             ( Static, Cmd.none )
 
@@ -97,6 +107,8 @@ type Msg
     | GotBuild (Result Api.Error Api.Build)
     | GotZone Time.Zone
     | LibrariesMsg Page.Libraries.Msg
+    | AuditsMsg Page.Audits.Msg
+    | AuditMsg Page.Audit.Msg
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -113,16 +125,24 @@ update msg model =
                 route =
                     Route.fromUrl url
             in
-            if route == model.route then
-                -- Same page (a query or fragment changed): keep its state.
-                ( model, Cmd.none )
+            case ( model.route, route, model.page ) of
+                ( Just (Route.Audit before), Just (Route.Audit after), Audit page ) ->
+                    if before.slug == after.slug then
+                        -- Another page of the same findings.
+                        Page.Audit.goTo after.page page
+                            |> wrap Audit AuditMsg
+                            |> Tuple.mapFirst (\audit -> { model | route = route, page = audit })
 
-            else
-                let
-                    ( page, cmd ) =
-                        initPage route
-                in
-                ( { model | route = route, page = page }, cmd )
+                    else
+                        enter route model
+
+                _ ->
+                    if route == model.route then
+                        -- Same page (a query or fragment changed): keep its state.
+                        ( model, Cmd.none )
+
+                    else
+                        enter route model
 
         ( GotBuild result, _ ) ->
             -- The build is a nicety in the sidebar; without it there's simply
@@ -137,9 +157,34 @@ update msg model =
                 |> wrap Libraries LibrariesMsg
                 |> Tuple.mapFirst (\page -> { model | page = page })
 
+        ( AuditsMsg pageMsg, Audits pageModel ) ->
+            Page.Audits.update pageMsg pageModel
+                |> wrap Audits AuditsMsg
+                |> Tuple.mapFirst (\page -> { model | page = page })
+
+        ( AuditMsg pageMsg, Audit pageModel ) ->
+            Page.Audit.update pageMsg pageModel
+                |> wrap Audit AuditMsg
+                |> Tuple.mapFirst (\page -> { model | page = page })
+
         ( LibrariesMsg _, _ ) ->
             -- A response for a page that has since been left.
             ( model, Cmd.none )
+
+        ( AuditsMsg _, _ ) ->
+            ( model, Cmd.none )
+
+        ( AuditMsg _, _ ) ->
+            ( model, Cmd.none )
+
+
+enter : Maybe Route -> Model -> ( Model, Cmd Msg )
+enter route model =
+    let
+        ( page, cmd ) =
+            initPage route
+    in
+    ( { model | route = route, page = page }, cmd )
 
 
 subscriptions : Model -> Sub Msg
@@ -147,6 +192,12 @@ subscriptions model =
     case model.page of
         Libraries page ->
             Sub.map LibrariesMsg (Page.Libraries.subscriptions page)
+
+        Audits page ->
+            Sub.map AuditsMsg (Page.Audits.subscriptions page)
+
+        Audit _ ->
+            Sub.none
 
         Static ->
             Sub.none
@@ -176,8 +227,12 @@ viewPage model =
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
-        ( Just Route.Audits, _ ) ->
-            placeholder "Audits"
+        ( Just Route.Audits, Audits page ) ->
+            ( "Audits", [ Page.Audits.view model.zone page |> Html.map AuditsMsg ] )
+
+        ( Just (Route.Audit _), Audit page ) ->
+            Page.Audit.view page
+                |> Tuple.mapSecond (\content -> [ Html.map AuditMsg content ])
 
         ( Just Route.History, _ ) ->
             placeholder "History"
@@ -185,9 +240,15 @@ viewPage model =
         ( Just Route.Settings, _ ) ->
             placeholder "Settings"
 
-        ( Just Route.Libraries, Static ) ->
+        ( Just Route.Libraries, _ ) ->
             -- Can't happen: the route and the page change together.
             placeholder "Libraries"
+
+        ( Just Route.Audits, _ ) ->
+            placeholder "Audits"
+
+        ( Just (Route.Audit _), _ ) ->
+            placeholder "Audit"
 
         ( Nothing, _ ) ->
             ( "Not found"

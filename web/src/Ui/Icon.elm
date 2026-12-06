@@ -1,4 +1,4 @@
-module Ui.Icon exposing (Icon, audits, dashboard, history, libraries, settings, view, warning)
+module Ui.Icon exposing (Icon, audits, back, dashboard, forward, history, libraries, settings, view, warning)
 
 {-| Outline icons from Heroicons (24×24, 1.5px stroke). Named for what they
 stand for in Lūx, not for what they depict.
@@ -75,3 +75,17 @@ settings =
 warning : Icon
 warning =
     Icon [ "M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" ]
+
+
+{-| chevron-right: on to what's behind a row, or the next page.
+-}
+forward : Icon
+forward =
+    Icon [ "m8.25 4.5 7.5 7.5-7.5 7.5" ]
+
+
+{-| chevron-left: back to where a page came from, or the previous page.
+-}
+back : Icon
+back =
+    Icon [ "M15.75 19.5 8.25 12l7.5-7.5" ]
