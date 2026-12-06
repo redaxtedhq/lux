@@ -62,8 +62,9 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 - JSON fields are `camelCase`; enum values are `snake_case` strings; ids are UUID strings; timestamps are ISO-8601
   UTC strings (epoch milliseconds in the database); durations are integer milliseconds.
 - Optional fields are `null`, never omitted.
-- Lists that grow with the media (files, findings, history) are pages: `{ results, total, page, pageSize }`. Short
-  lists the user curates, like libraries, are plain arrays.
+- Lists that grow with the media (files, findings, history) are pages: `{ results, total, page, pageSize }`, asked
+  for with `?page=` (from 1) and `?pageSize=` (default 50, at most 200). A page past the end is empty, with the
+  whole list's `total`. Short lists the user curates, like libraries, are plain arrays.
 - Every error has the same body: `{ "code": "library_not_found", "message": "…", "fields": null }`. `code` is
   stable and meant for the web app to branch on. `message` is for people, a lowercase clause that reads after
   "Couldn't save the library: ". `fields` is `null` except on `validation_failed`.
@@ -71,10 +72,10 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
   JSON name) to a sentence shown next to its input; `invalid_request` (400, 415 or 422) for a request the web app
   should never send; `409` for a request the server's current state rules out, such as `scan_running`;
   `404 <thing>_not_found`, `404 route_not_found`, `405 method_not_allowed`, `500 internal`.
-- Work that runs in the background (a scan) is started with a `POST` that answers `202` with the job as it starts,
-  and followed with a `GET` of it.
+- Work that runs in the background (a scan, an audit run) is started with a `POST` that answers `202` with the job
+  as it starts, and followed with a `GET` of it.
 - Validation happens only on the server. The web app submits what was typed and shows the server's messages.
-- Request bodies reject unknown fields.
+- Request bodies and query strings reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
 - **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
   response, request body and error the API has, with fixed data, through the same types and code the handlers use,
@@ -181,11 +182,66 @@ Deferred, with reasons:
 - If recording a scan's end fails five times in a row, it stays `running` in the database until the next start,
   though its job has ended and another can start. The database is failing at that point anyway.
 
-**Events.** Scans publish their milestones (scan started, library scan started and finished, scan finished) on an
-in-process event bus, and keep live counts in memory, which the `GET` endpoints overlay on what's stored. Nothing
+**Events.** Scans publish their milestones (scan started, library scan started and finished, scan finished), and
+audit runs theirs (started, finished), on an in-process event bus, and keep live counts in memory, which the `GET` endpoints overlay on what's stored. Nothing
 outside the server listens to the bus yet: M7 adds `GET /api/events`, which streams these events as SSE along with
 progress ticks drawn from the live counts, plus their contract fixtures and the web app's port. Until then the
-Libraries page polls `GET /api/scans/{id}` once a second while a scan runs.
+Libraries page polls `GET /api/scans/{id}` once a second while a scan runs, and the Audits page polls
+`GET /api/audit-runs/{id}` while a run does.
+
+### Audits
+
+| Method and path                   | Success                       | Errors                                           |
+| --------------------------------- | ----------------------------- | ------------------------------------------------ |
+| `GET /api/audits`                 | `Overview`                    |                                                  |
+| `GET /api/audits/{slug}`          | `Audit`                       | `audit_not_found`                                |
+| `GET /api/audits/{slug}/findings` | `Page<Finding>`, by file name | `audit_not_found`                                |
+| `POST /api/audit-runs`            | 202 `AuditRun`, `Location`    | `scan_running`, `audit_running`, `shutting_down` |
+| `GET /api/audit-runs/active`      | `AuditRun` or `null`          |                                                  |
+| `GET /api/audit-runs/{id}`        | `AuditRun`                    | `audit_run_not_found`                            |
+
+An audit is a fixed rule, in code (`server/src/audits/rules.rs`): `{ slug, name, description, severity,
+findingCount }`, with `severity` one of `info`, `warning`, `error`, and `findingCount` `null` until a run has
+completed. Slugs are kebab-case, since they're in URLs, and are the old app's. The `Overview` is `{ lastRun,
+isOutdated, audits }`: the latest completed run (the one the findings are from), whether files have been added or
+probed again since it started, and every audit, errors first. A `Finding` is `{ mediaFileId, fileName, path,
+libraryId, libraryName }`. An `AuditRun` is `{ id, status, error, startedAt, finishedAt }`, with `status` one of
+`running`, `completed`, `failed`.
+
+The user runs every audit at once, from the Audits page: never after a scan, never on a timer. A run is a job: it
+takes the one slot, so it never runs alongside a scan, and neither starts while the other runs. It evaluates every
+audit, replaces the findings and records itself completed in one write transaction, so the findings are always one
+moment's, and a run that fails leaves the previous ones standing (the page says so). It takes a second or two on a
+large library, during which other writes (saving a library) wait. A run can't be cancelled; SIGTERM stops one between
+two audits, rolling it back, and one still `running` at startup is marked failed. Findings belong to media files: a
+file that's removed takes its findings with it at once, but a file that changes keeps its findings until the next
+run, which is what `isOutdated` is for.
+
+The rules match on what the parser derived, never on ffprobe's strings. Two notions recur. A file's **main audio**
+is its audio tracks marked default, or its first audio track if none is: what a player picks on its own. Its **main
+video** is its first video track (cover art isn't video).
+
+| Slug                             | Severity | Finds files whose…                                                                |
+| -------------------------------- | -------- | --------------------------------------------------------------------------------- |
+| `audio-7-1-without-eac3`         | error    | main audio is lossless with a 7.1 layout, and no E-AC-3 track of 768 kb/s or more |
+| `dts-hd-ma-without-eac3`         | error    | main audio is DTS-HD MA (without DTS:X), and no track is E-AC-3                   |
+| `dts-x-without-eac3`             | error    | main audio is DTS:X, and no track is E-AC-3                                       |
+| `truehd-without-eac3`            | error    | main audio is TrueHD (Atmos or not), and no track is E-AC-3                       |
+| `dv-profile-5`                   | error    | main video is Dolby Vision profile 5                                              |
+| `low-1080p-bitrate`              | error    | main video is 1800–2999 pixels wide at a known bitrate of 5 Mb/s or less          |
+| `low-2160p-bitrate`              | error    | main video is 3000 or more pixels wide at a known bitrate of 15 Mb/s or less      |
+| `missing-audio-language`         | warning  | audio tracks include one without a language (`und` counts as none)                |
+| `missing-subtitle-language`      | warning  | subtitle tracks include one without a language                                    |
+| `multiple-default-audio-streams` | info     | audio tracks include more than one marked default                                 |
+| `multiple-video-streams`         | info     | video tracks number more than one                                                 |
+
+The thresholds and the "any E-AC-3 at all" fallback of the DTS and TrueHD audits are the old app's. Audits read only
+the stream tables, and files whose probe failed have none, so they break no audit.
+
+Deferred, with reasons:
+
+- Findings name the file, not the track that broke the rule: the file's page (M8) shows its tracks.
+- Audits are fixed. Thresholds the user can set belong with the preferences (M7), if they're wanted.
 
 ## Web app
 
@@ -216,7 +272,19 @@ Deliberate differences, so a comparison between the two doesn't flag them as bug
   of the scan, with the reason, and keeps its files. The old app swept after a walk that found nothing.
 - Probe failures are stored with their reason (exit code, stderr excerpt), not just logged.
 - A zero bitrate is stored as unknown, so files without bitrate metadata no longer count as "low quality".
-- The DTS:X audit works. The old query matched the exact string `DTS-X`, which ffprobe never reports.
+- The DTS:X audit works. The old query matched the exact string `DTS-X`, which ffprobe never reports. It also finds
+  DTS:X over DTS-HD HRA.
+- Audits take a file's main audio to be its default tracks, or its first track if none is default; the old app
+  looked only at default tracks, so a file without any escaped every audio audit.
+- The lossless 7.1 audit goes by layout rather than channel count: eight channels in another layout (octagonal)
+  aren't 7.1, and a 7.1 bed with height channels is. Lossless is the parser's flag, so A-law and mu-law PCM aren't
+  lossless, as before.
+- The Dolby Vision profile 5 and low-bitrate audits look at the first video track. The old app looked at every video
+  track for profile 5, and for bitrate at the stream at index 0, which missed files whose video isn't stream 0.
+- An audit run replaces every finding at once, and a failed run changes nothing; the old app updated each audit on
+  its own. A removed file's findings go with it, and the Audits page says when files have changed since the last
+  run.
+- An audit's findings come in pages, with their total; the old app showed the first 50.
 - Audio is classified into a typed format (AAC, AC-3, E-AC-3, TrueHD, DTS, DTS-HD HRA, DTS-HD MA, FLAC, PCM, other)
   plus immersive audio (Dolby Atmos, DTS:X) and a lossless flag. Audits use these instead of matching raw strings.
 - Cover art (`attached_pic` streams) is not counted as video, so it no longer trips "multiple video streams".
@@ -255,7 +323,7 @@ One branch and pull request per milestone.
 | M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
-| M6  | Audits: the rules, rewritten against the typed audio format                            |        |
+| M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE |        |
 | M8  | The rest of the web app: components, pages, search palette                             |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
