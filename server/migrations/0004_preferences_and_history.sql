@@ -28,6 +28,10 @@ CREATE INDEX media_files_name ON media_files (name COLLATE NOCASE, path);
 -- The files probed most recently, for the dashboard.
 CREATE INDEX media_files_probed_at ON media_files (probed_at);
 
+-- Each library's latest finished scan, for the dashboard.
+CREATE INDEX library_scans_finished ON library_scans (library_id, finished_at, id)
+    WHERE finished_at IS NOT NULL;
+
 -- History lists scans and audit runs together, newest first.
 CREATE INDEX scans_started_at ON scans (started_at);
 CREATE INDEX audit_runs_started_at ON audit_runs (started_at);

@@ -138,10 +138,13 @@ pub async fn mark_interrupted(pool: &SqlitePool, now: Timestamp) -> Result<u64, 
     Ok(result.rows_affected())
 }
 
-pub async fn find_run(pool: &SqlitePool, id: AuditRunId) -> Result<Option<AuditRun>, sqlx::Error> {
+pub async fn find_run<'c, E>(executor: E, id: AuditRunId) -> Result<Option<AuditRun>, sqlx::Error>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
     sqlx::query_as("SELECT id, status, error, started_at, finished_at, finding_count FROM audit_runs WHERE id = ?")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await
 }
 
@@ -151,14 +154,10 @@ pub async fn overview(pool: &SqlitePool) -> Result<Overview, sqlx::Error> {
     // with it are from the same moment.
     let mut tx = pool.begin().await?;
 
-    let last_run = last_completed(&mut tx).await?;
+    let (last_run, is_outdated) = findings_state(&mut tx).await?;
     let counts = match &last_run {
         Some(_) => Some(finding_counts(&mut tx).await?),
         None => None,
-    };
-    let is_outdated = match &last_run {
-        Some(run) => changed_since(&mut tx, run.started_at).await?,
-        None => false,
     };
 
     tx.commit().await?;
@@ -178,6 +177,21 @@ pub async fn overview(pool: &SqlitePool) -> Result<Overview, sqlx::Error> {
         is_outdated,
         audits,
     })
+}
+
+/// The run the findings are from (the latest that completed), and whether
+/// files have changed since it started: [`Overview`]'s `last_run` and
+/// `is_outdated`, read in the caller's transaction.
+pub async fn findings_state(
+    conn: &mut SqliteConnection,
+) -> Result<(Option<AuditRun>, bool), sqlx::Error> {
+    let last_run = last_completed(conn).await?;
+    let is_outdated = match &last_run {
+        Some(run) => changed_since(conn, run.started_at).await?,
+        None => false,
+    };
+
+    Ok((last_run, is_outdated))
 }
 
 /// One audit, with how many files break it.

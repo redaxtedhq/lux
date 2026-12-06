@@ -154,11 +154,11 @@ macro_rules! main_audio {
 }
 
 pub async fn get(pool: &SqlitePool) -> Result<Dashboard, sqlx::Error> {
-    // The audits' part reads in a transaction of its own.
-    let overview = audits::overview(pool).await?;
-
-    // The rest in one read transaction, so its numbers agree.
+    // One read transaction, so every number is from the same moment: the
+    // findings are the last run's, and the files are the ones counted.
     let mut tx = pool.begin().await?;
+
+    let (last_run, is_outdated) = audits::findings_state(&mut tx).await?;
 
     let library_rows: Vec<LibraryRow> = sqlx::query_as(
         "SELECT l.id AS library_id, l.name, l.is_enabled, COUNT(m.id) AS files, \
@@ -174,12 +174,14 @@ pub async fn get(pool: &SqlitePool) -> Result<Dashboard, sqlx::Error> {
     .fetch_all(&mut *tx)
     .await?;
 
+    // Once per library, through `library_scans_finished`: a library scanned
+    // thousands of times costs one index lookup, not a pass over its history.
     let last_scans: Vec<LastScanRow> = sqlx::query_as(
-        "SELECT ls.library_id, ls.scan_id, ls.status, ls.error, ls.finished_at \
-         FROM library_scans AS ls \
-         WHERE ls.id = (\
+        "SELECT l.id AS library_id, ls.scan_id, ls.status, ls.error, ls.finished_at \
+         FROM libraries AS l \
+         JOIN library_scans AS ls ON ls.id = (\
              SELECT x.id FROM library_scans AS x \
-             WHERE x.library_id = ls.library_id AND x.finished_at IS NOT NULL \
+             WHERE x.library_id = l.id AND x.finished_at IS NOT NULL \
              ORDER BY x.finished_at DESC, x.id DESC LIMIT 1)",
     )
     .fetch_all(&mut *tx)
@@ -277,9 +279,9 @@ pub async fn get(pool: &SqlitePool) -> Result<Dashboard, sqlx::Error> {
     }
 
     let audits = AuditsSummary {
-        files: overview.last_run.as_ref().map(|_| by_severity(&findings)),
-        last_run: overview.last_run,
-        is_outdated: overview.is_outdated,
+        files: last_run.as_ref().map(|_| by_severity(&findings)),
+        last_run,
+        is_outdated,
     };
 
     Ok(Dashboard {

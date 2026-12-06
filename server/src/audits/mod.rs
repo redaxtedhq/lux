@@ -15,8 +15,8 @@ use serde::Serialize;
 
 pub use rules::{RULES, Rule};
 pub use store::{
-    Evaluation, create, evaluate, find_run, findings, mark_interrupted, overview, record_failure,
-    summary,
+    Evaluation, create, evaluate, find_run, findings, findings_state, mark_interrupted, overview,
+    record_failure, summary,
 };
 
 use crate::ids::{AuditRunId, LibraryId, MediaFileId};
