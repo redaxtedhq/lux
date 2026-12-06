@@ -54,17 +54,29 @@ run: build
 
 # ── Check ─────────────────────────────────────────────────────────────────
 
-# Everything CI runs, in CI's order
+# Everything CI checks, then the release build
 ci: fmt-check lint check test build
 
 # Type-check the server and the web app
-check:
+check: check-server check-web
+
+# Type-check the server
+check-server:
     cargo check --all-targets
+
+# Type-check the web app
+check-web:
     cd web && elm make src/Main.elm --output=/dev/null
 
 # Lint everything; warnings fail
-lint:
+lint: lint-server lint-web
+
+# Lint the server; warnings fail
+lint-server:
     cargo clippy --all-targets -- -D warnings
+
+# Lint the web app, plus the JS, JSON, CSS and Markdown repo-wide
+lint-web:
     cd web && elm-review
     {{ oxlint }} --deny-warnings .
 
@@ -81,8 +93,14 @@ fmt:
     {{ oxfmt }} .
 
 # Check formatting without changing files
-fmt-check:
+fmt-check: fmt-check-server fmt-check-web
+
+# Check the server's formatting
+fmt-check-server:
     cargo fmt --check
+
+# Check the web app's formatting, plus the JS, JSON, CSS and Markdown repo-wide
+fmt-check-web:
     elm-format --validate {{ elm_dirs }}
     {{ oxfmt }} --check .
 

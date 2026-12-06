@@ -1,0 +1,7 @@
+agents:
+  queue: "linux-small"
+
+steps:
+  - label: ":docker: Prepare CI"
+    key: bootstrap
+    command: .buildkite/scripts/bootstrap.sh

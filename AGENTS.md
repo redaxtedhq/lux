@@ -31,6 +31,10 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 - `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm`, `Ui/` (shared view code).
 - `web/tests/`: elm-test suites. `web/review/`: elm-review configuration.
 - `docs/`: architecture and decisions.
+- `.buildkite/`: CI on Buildkite hosted agents. A bootstrap step builds the images in `images/` (tagged by content
+  hash, so they rebuild only when their Dockerfile changes), then uploads `pipeline.ci.yml`: a server job and a web
+  job, each running a script from `scripts/` that calls the `just` recipes. Tool versions in the images must match
+  the flake.
 
 ## Commands
 
@@ -39,10 +43,11 @@ The `justfile` is the single entry point. Recipe names use hyphens.
 - `just setup`: install web dependencies.
 - `just dev`: server (restarts on change) plus Vite on http://localhost:5173, which proxies `/api`.
 - `just build`: release binary with the web app embedded; `just build-web` builds only the web app.
-- `just check`: type-check both sides. `just lint` / `just lint-fix`. `just fmt` / `just fmt-check`.
+- `just check`: type-check both sides. `just lint` / `just lint-fix`. `just fmt` / `just fmt-check`. The check
+  recipes have `-server` and `-web` halves, which CI runs separately.
 - `just test`: all tests. `just test-server <args>` passes arguments to `cargo test`; `just test-web <args>` to
   `elm-test`.
-- `just ci`: everything CI runs, in order.
+- `just ci`: everything CI checks, then the release build.
 
 ## Conventions
 
