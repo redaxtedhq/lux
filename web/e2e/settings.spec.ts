@@ -66,6 +66,7 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
       browserZone: time(summer, {}),
       unknownZone: time(summer, { "time-zone": "Mars/Olympus_Mons" }),
       invalid: time("not a time", newYork),
+      missing: render({ format: "date-time", ...newYork }),
     };
   });
 
@@ -82,6 +83,8 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
   expect(shown.browserZone.text).toBe("Jul 1, 2026, 14:00");
   expect(shown.unknownZone.text).toBe("Jul 1, 2026, 14:00");
   expect(shown.invalid.text).toBe("");
+  // Not 1970, which is what `new Date(null)` would give.
+  expect(shown.missing.text).toBe("");
 });
 
 test("saved preferences change the times shown everywhere, and last", async ({ page }) => {
