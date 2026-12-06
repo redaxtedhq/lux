@@ -18,9 +18,12 @@ other="$run_id-user"
 volume="$run_id"
 work="$(mktemp -d "${TMPDIR:-/tmp}/lux-smoke.XXXXXX")"
 media="$work/media"
-# Enough files that a scan probing one at a time is still running when it's
-# cancelled or stopped (each probe is a few tens of milliseconds).
-bulk_files=300
+# A scan of the bulk files, probing one at a time, runs for ten seconds or more
+# (a probe of the bulk sample, which has 16 audio tracks, takes ~5 ms on a
+# laptop), and the test cancels or stops it within a second of its first probe.
+# Not a gate, which would take a stand-in ffprobe, but a wide margin; if a scan
+# ever finishes first, the failure says so. Hard links take no space.
+bulk_files=2000
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -110,12 +113,16 @@ no_ffprobe_left() { [[ "$(processes)" != *"(ffprobe)"* ]]; }
 zombies() { processes | grep ' Z$' || true; }
 no_zombies() { [[ -z "$(zombies)" ]]; }
 
+# --stop-timeout: `docker stop`'s wait before SIGKILL, ten seconds as the
+# README's examples set it. Docker's own default isn't always ten (Docker
+# Desktop's was three where this was written).
 start_container() {
   docker run --detach --name "$container" \
     --publish 127.0.0.1::8040 \
     --volume "$volume:/data" \
     --volume "$media:/media:ro" \
     --env LUX_PROBE_CONCURRENCY=1 \
+    --stop-timeout 10 \
     "$image" >/dev/null
   base="http://$(docker port "$container" 8040/tcp | head -n 1)"
   wait_for 30 "the server to answer" healthy
@@ -144,7 +151,13 @@ printf 'not a media file\n' >"$media/samples/broken.mkv"
 printf 'skipped: hidden\n' >"$media/samples/.hidden.mkv"
 printf 'skipped: not media\n' >"$media/samples/notes.txt"
 
-ffmpeg_run -v error -y -f lavfi -i testsrc=duration=0.2:size=64x64:rate=5 -c:v mpeg4 bulk/0.mkv
+bulk_inputs=(-f lavfi -i testsrc=duration=1:size=320x240:rate=24)
+bulk_maps=(-map 0:v)
+for track in $(seq 1 16); do
+  bulk_inputs+=(-f lavfi -i "sine=frequency=$((200 + track * 20)):duration=1:sample_rate=48000")
+  bulk_maps+=(-map "$track:a")
+done
+ffmpeg_run -v error -y "${bulk_inputs[@]}" "${bulk_maps[@]}" -c:v mpeg4 -c:a ac3 -ac 2 bulk/0.mkv
 for i in $(seq 1 $((bulk_files - 1))); do
   ln "$media/bulk/0.mkv" "$media/bulk/$i.mkv"
 done
@@ -247,7 +260,8 @@ log "Cancelling a scan"
 bulk_id="$(api POST /api/libraries '{"name":"Bulk","path":"/media/bulk","isEnabled":true}' | json_string id)"
 scan="$(api POST /api/scans "{\"libraryId\":\"$bulk_id\"}" | json_string id)"
 wait_for 30 "the bulk scan to probe" scan_has_probed "$scan"
-api POST "/api/scans/$scan/cancel" >/dev/null
+api POST "/api/scans/$scan/cancel" >/dev/null ||
+  fail "couldn't cancel the scan (if it had finished, raise bulk_files)"
 wait_for 10 "the scan to be cancelled" scan_is "$scan" cancelled
 wait_for 5 "ffprobe to be gone" no_ffprobe_left
 no_zombies || fail "zombies after cancelling: $(zombies)"
@@ -255,26 +269,36 @@ pass "cancelled; no ffprobe or zombie left"
 
 # ── docker stop ──────────────────────────────────────────────────────────────
 
-log "Stopping mid-scan"
+log "Stopping mid-scan, with a request that never finishes"
 scan="$(api POST /api/scans "{\"libraryId\":\"$bulk_id\"}" | json_string id)"
 wait_for 30 "the bulk scan to probe" scan_has_probed "$scan"
+# A request whose body stops arriving: the server mustn't wait for it past
+# Docker's ten seconds.
+exec 3<>"/dev/tcp/127.0.0.1/${base##*:}"
+printf 'POST /api/libraries HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{' >&3
+sleep 0.5
 started="$(now_ms)"
 docker stop "$container" >/dev/null
 took=$(($(now_ms) - started))
+exec 3>&-
 code="$(docker inspect -f '{{.State.ExitCode}}' "$container")"
 echo "docker stop took ${took} ms; exit code $code"
 [[ "$code" == 0 ]] || fail "exit code $code (137 means Docker killed it after 10 s)"
 ((took < 10000)) || fail "stopping took ${took} ms"
-[[ "$(docker logs "$container" 2>&1)" == *"shutdown complete"* ]] ||
-  fail "no 'shutdown complete' in the log"
-pass "stopped cleanly in ${took} ms"
+stop_log="$(docker logs "$container" 2>&1)"
+[[ "$stop_log" == *"requests still open at the deadline to stop were dropped"* ]] ||
+  fail "the unfinished request wasn't waited for, so the deadline went untested"
+[[ "$stop_log" == *"shutdown complete"* ]] || fail "no 'shutdown complete' in the log"
+pass "stopped cleanly in ${took} ms, dropping the unfinished request"
 
 log "Restarting on the same volume"
 docker start "$container" >/dev/null
 base="http://$(docker port "$container" 8040/tcp | head -n 1)"
 wait_for 30 "the server to answer again" healthy
-[[ "$(scan_status "$scan")" == cancelled ]] ||
-  fail "the stopped scan is $(scan_status "$scan"), not cancelled"
+stopped="$(api GET "/api/scans/$scan")"
+[[ "$(json_string status <<<"$stopped")" == cancelled ]] ||
+  fail "the stopped scan is $(json_string status <<<"$stopped"), not cancelled (if completed, raise bulk_files)"
+echo "it had probed $(json_number probed <<<"$stopped") of $(json_number toProbe <<<"$stopped") files"
 [[ "$(api GET "/api/media-files?libraryId=$samples_id" | json_number total)" == 4 ]] ||
   fail "the samples didn't survive the restart"
 [[ "$(docker logs "$container" 2>&1)" != *"interrupted by the last stop"* ]] ||
