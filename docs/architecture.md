@@ -77,9 +77,12 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 - Validation happens only on the server. The web app submits what was typed and shows the server's messages.
 - Request bodies and query strings reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
-- API answers, errors included, carry `Cache-Control: no-store`: they're live, and no answer may be reused. (WebKit answered a request
-  for a run's state, made just after the run finished, with the answer to an identical one made just before, and the
-  Audits page showed the run as running for good.)
+- No answer may be reused: they're live. WebKit reuses them in two ways, and either can leave a page showing a job
+  as running after it has finished, because the page fetches again on the news that it finished. It answered a
+  request for a run's state, made just after the run finished, with the answer to an identical one made just
+  before; API answers, errors included, carry `Cache-Control: no-store`, which stopped that. And it merges a
+  request with an identical one still on its way, whatever the caching headers say; `main.js` gives every request
+  a different `x-lux-request` header, which stops that.
 - **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
   response, request body and error the API has, with fixed data, through the same types and code the handlers use,
   into `contract/*.json` and into `web/tests/ContractFixtures.elm`. The Elm tests decode each one (and check that
@@ -505,12 +508,14 @@ through the API and check what the pages show. Each server is stopped with SIGTE
 
 They're part of `just ci` and run in their own CI job, whose image has both toolchains and the browsers for the
 Playwright version `web/package.json` pins (exactly, so the two can't drift). Not in `just test`: they need the
-release build and the browsers (`just setup-e2e`). Playwright's downloaded browsers don't run on NixOS, which the
+release build and the browsers (`just setup-e2e`). CI runs two workers, and waits up to ten seconds for what a
+test expects: a container's CPU quota doesn't change the CPU count Playwright sizes its workers by, so it would
+start more browsers than a small agent has CPUs. Playwright's downloaded browsers don't run on NixOS, which the
 flake doesn't cater for yet.
 
-They found three server bugs, all fixed: WebKit reusing an answer (see "API conventions"), Firefox not seeing the
-event stream open until its first keep-alive (see "Events"), and, on macOS only, a quick probe waiting for a slow
-one. On macOS the standard library makes a child's pipes and marks them close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
+They found four bugs, all fixed: WebKit reusing answers, twice over (see "API conventions"), Firefox not seeing
+the event stream open until its first keep-alive (see "Events"), and, on macOS only, a quick probe waiting for a
+slow one. On macOS the standard library makes a child's pipes and marks them close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
 held them open; ffprobe is now started by one thread at a time.
 
 ## Changes from the old app
