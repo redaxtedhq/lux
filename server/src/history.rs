@@ -3,11 +3,11 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::audits::AuditRun;
+use crate::audits::{self, AuditRun};
 use crate::ids::{AuditRunId, ScanId};
 use crate::jobs::Jobs;
 use crate::pagination::{Page, PageRequest};
-use crate::scans::Scan;
+use crate::scans::{self, Scan};
 
 /// A job someone started. Tagged by `type`, beside the job's own fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -30,9 +30,12 @@ pub async fn list(
     jobs: &Jobs,
     page: PageRequest,
 ) -> Result<Page<HistoryEntry>, sqlx::Error> {
-    // One read transaction for the page's ids and the total. Each job is then
-    // read as the API shows it on its own; a scan's library scans can move on
-    // in between, which is what a later read would show anyway.
+    // Taken before reading, as `Jobs::scan` does.
+    let live = jobs.live_scan();
+
+    // One read transaction for the total, the page and each of its jobs:
+    // removing a library removes the scans of it alone, so read separately,
+    // the page could come up short of what the total counts.
     let mut tx = db.begin().await?;
 
     let total: i64 = sqlx::query_scalar(
@@ -53,23 +56,37 @@ pub async fn list(
     .fetch_all(&mut *tx)
     .await?;
 
-    tx.commit().await?;
-
     let mut results = Vec::with_capacity(rows.len());
     for row in rows {
         let entry = match row.kind.as_str() {
-            "scan" => match row.id.parse::<ScanId>() {
-                Ok(id) => jobs.scan(id).await?.map(HistoryEntry::Scan),
-                Err(error) => return Err(sqlx::Error::Decode(error.into())),
-            },
-            _ => match row.id.parse::<AuditRunId>() {
-                Ok(id) => jobs.audit_run(id).await?.map(HistoryEntry::AuditRun),
-                Err(error) => return Err(sqlx::Error::Decode(error.into())),
-            },
+            "scan" => {
+                let id: ScanId = row
+                    .id
+                    .parse()
+                    .map_err(|error: uuid::Error| sqlx::Error::Decode(error.into()))?;
+                scans::find_in(&mut tx, id).await?.map(|mut scan| {
+                    if let Some((_, progress)) = live.as_ref().filter(|(running, _)| *running == id)
+                    {
+                        progress.apply(&mut scan);
+                    }
+                    HistoryEntry::Scan(scan)
+                })
+            }
+            _ => {
+                let id: AuditRunId = row
+                    .id
+                    .parse()
+                    .map_err(|error: uuid::Error| sqlx::Error::Decode(error.into()))?;
+                audits::find_run(&mut *tx, id)
+                    .await?
+                    .map(HistoryEntry::AuditRun)
+            }
         };
-        // Jobs are never deleted, so each is still there.
+        // In the same transaction as the page, so each is there.
         results.extend(entry);
     }
+
+    tx.commit().await?;
 
     Ok(Page::new(page, results, u64::try_from(total).unwrap_or(0)))
 }
@@ -150,5 +167,48 @@ mod tests {
         let json = serde_json::to_value(&history.results[0]).unwrap();
         assert_eq!(json["type"], "audit_run");
         assert_eq!(json["id"], run.id.to_string());
+    }
+
+    /// Removing a library removes the scans of it alone; the total and the
+    /// page agree that they've gone.
+    #[tokio::test]
+    async fn test_a_removed_library_takes_its_scans_with_it() {
+        let state = AppState::for_tests().await;
+        let dir = tempfile::tempdir().unwrap();
+        let fields = LibraryFields {
+            name: "Movies".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            is_enabled: true,
+        };
+        let library = libraries::insert(&state.db, &fields, Timestamp::now())
+            .await
+            .unwrap();
+        state
+            .jobs
+            .start_scan(
+                StartScan {
+                    library_id: Some(library.id),
+                }
+                .target(),
+            )
+            .await
+            .unwrap();
+        while state.jobs.active_scan().await.unwrap().is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            list(&state.db, &state.jobs, page(1, 50))
+                .await
+                .unwrap()
+                .total,
+            1
+        );
+
+        assert!(libraries::delete(&state.db, library.id).await.unwrap());
+
+        assert_eq!(
+            list(&state.db, &state.jobs, page(1, 50)).await.unwrap(),
+            Page::new(page(1, 50), Vec::new(), 0)
+        );
     }
 }

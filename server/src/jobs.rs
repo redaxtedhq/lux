@@ -326,16 +326,23 @@ impl Jobs {
         }
     }
 
+    /// The running scan's live counts, to lay over it as stored: what
+    /// [`Jobs::scan`] does for one scan. Take it before reading the database:
+    /// a scan that finishes in between frees the slot, but what was read may
+    /// still show it running, and then needs these counts.
+    pub fn live_scan(&self) -> Option<(ScanId, Arc<Progress>)> {
+        self.lock().as_ref().and_then(|running| match running.job {
+            JobId::Scan(id) => running.progress.clone().map(|progress| (id, progress)),
+            JobId::AuditRun(_) => None,
+        })
+    }
+
     /// The scan, with its live counts while it runs.
     pub async fn scan(&self, id: ScanId) -> Result<Option<Scan>, sqlx::Error> {
-        // Taken before reading the database: a scan that finishes in between
-        // frees the slot, but what was read may still show it running, and
-        // then needs these counts.
         let progress = self
-            .lock()
-            .as_ref()
-            .filter(|running| running.job == JobId::Scan(id))
-            .and_then(|running| running.progress.clone());
+            .live_scan()
+            .filter(|(running, _)| *running == id)
+            .map(|(_, progress)| progress);
 
         let Some(mut scan) = scans::find(&self.inner.context.db, id).await? else {
             return Ok(None);
