@@ -1,0 +1,209 @@
+{
+  "audio": {
+    "formats": [
+      {
+        "files": 610,
+        "key": "eac3",
+        "label": "E-AC-3"
+      },
+      {
+        "files": 288,
+        "key": "true_hd",
+        "label": "TrueHD"
+      },
+      {
+        "files": 240,
+        "key": "dts_hd_ma",
+        "label": "DTS-HD MA"
+      },
+      {
+        "files": 203,
+        "key": "aac",
+        "label": "AAC"
+      }
+    ],
+    "immersive": [
+      {
+        "files": 301,
+        "key": "dolby_atmos",
+        "label": "Dolby Atmos"
+      },
+      {
+        "files": 12,
+        "key": "dts_x",
+        "label": "DTS:X"
+      }
+    ],
+    "layouts": [
+      {
+        "files": 870,
+        "key": "surround_51",
+        "label": "5.1"
+      },
+      {
+        "files": 300,
+        "key": "surround_71",
+        "label": "7.1"
+      },
+      {
+        "files": 170,
+        "key": "stereo",
+        "label": "Stereo"
+      },
+      {
+        "files": 1,
+        "key": "other",
+        "label": "Other"
+      }
+    ]
+  },
+  "audits": {
+    "files": {
+      "error": 3,
+      "info": 6,
+      "warning": 17
+    },
+    "isOutdated": true,
+    "lastRun": {
+      "error": null,
+      "findingCount": 28,
+      "finishedAt": "2025-12-06T09:15:01.234Z",
+      "id": "01938f2c-0000-7000-8000-000000000001",
+      "startedAt": "2025-12-06T09:15:00.000Z",
+      "status": "completed"
+    }
+  },
+  "libraries": [
+    {
+      "durationMs": 5437000000,
+      "files": 812,
+      "isEnabled": true,
+      "lastScan": {
+        "error": null,
+        "finishedAt": "2025-12-06T09:12:25.678Z",
+        "scanId": "01938f2b-0000-7000-8000-000000000001",
+        "status": "completed"
+      },
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "name": "Movies",
+      "probeFailures": 1,
+      "sizeBytes": 14302000000000
+    },
+    {
+      "durationMs": 1470000000,
+      "files": 530,
+      "isEnabled": false,
+      "lastScan": {
+        "error": "its directory has no media files, but 3 are stored from earlier scans. Is the share mounted? Nothing was removed",
+        "finishedAt": "2025-12-06T09:13:20.499Z",
+        "scanId": "01938f2b-0000-7000-8000-000000000002",
+        "status": "failed"
+      },
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+      "name": "TV shows",
+      "probeFailures": 0,
+      "sizeBytes": 1250000000000
+    }
+  ],
+  "recentlyProbed": [
+    {
+      "audio": {
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1"
+      },
+      "displayName": "Dune (2021)",
+      "durationMs": 9351040,
+      "id": "01938f2d-0000-7000-8000-000000000002",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Dune (2021).mkv",
+      "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+      "probeError": null,
+      "probedAt": "2025-12-06T09:12:20.000Z",
+      "sizeBytes": 61234567890,
+      "video": {
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "width": 3840
+      }
+    },
+    {
+      "audio": null,
+      "displayName": "Half downloaded",
+      "durationMs": null,
+      "id": "01938f2d-0000-7000-8000-000000000003",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Half downloaded.mkv",
+      "path": "/media/movies/Half downloaded.mkv",
+      "probeError": "ffprobe couldn't read it: Invalid data found when processing input",
+      "probedAt": "2025-12-06T09:12:25.000Z",
+      "sizeBytes": 1048576,
+      "video": null
+    }
+  ],
+  "totals": {
+    "durationMs": 6907000000,
+    "files": 1342,
+    "probeFailures": 1,
+    "sizeBytes": 15552000000000
+  },
+  "video": {
+    "codecs": [
+      {
+        "files": 760,
+        "key": "h264",
+        "label": "H.264"
+      },
+      {
+        "files": 581,
+        "key": "hevc",
+        "label": "HEVC"
+      }
+    ],
+    "hdrFormats": [
+      {
+        "files": 940,
+        "key": "sdr",
+        "label": "SDR"
+      },
+      {
+        "files": 251,
+        "key": "dolby_vision",
+        "label": "Dolby Vision"
+      },
+      {
+        "files": 150,
+        "key": "hdr10",
+        "label": "HDR10"
+      }
+    ],
+    "resolutions": [
+      {
+        "files": 901,
+        "key": "1080p",
+        "label": "1080p"
+      },
+      {
+        "files": 402,
+        "key": "2160p",
+        "label": "2160p"
+      },
+      {
+        "files": 38,
+        "key": "sd",
+        "label": "SD"
+      }
+    ]
+  }
+}

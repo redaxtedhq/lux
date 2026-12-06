@@ -774,6 +774,14 @@ async fn test_the_overview_counts_findings_once_a_run_has_completed() {
     assert_eq!(count("truehd-without-eac3"), Some(1));
     assert_eq!(count("dv-profile-5"), Some(0));
     assert_eq!(summary(&pool, rule).await.unwrap().finding_count, Some(1));
+    // The run records how many findings it made, across every audit.
+    let total: u64 = after
+        .audits
+        .iter()
+        .filter_map(|audit| audit.finding_count)
+        .sum();
+    assert!(total > 0);
+    assert_eq!(last_run.finding_count.map(u64::from), Some(total));
 
     // A failed run after it doesn't change which run the findings are from.
     let failed = AuditRunId::generate();
@@ -781,6 +789,14 @@ async fn test_the_overview_counts_findings_once_a_run_has_completed() {
     record_failure(&pool, failed, "it broke", Timestamp::now())
         .await
         .unwrap();
+    assert_eq!(
+        find_run(&pool, failed)
+            .await
+            .unwrap()
+            .unwrap()
+            .finding_count,
+        None
+    );
     assert_eq!(
         overview(&pool).await.unwrap().last_run,
         Some(last_run.clone())

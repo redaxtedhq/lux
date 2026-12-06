@@ -2,6 +2,7 @@ module Api exposing
     ( Error(..), Problem, describeError
     , get, post, put, delete
     , expectJson, expectNothing, resolve, problemDecoder
+    , with, Labeled, labeled
     , Page, pageDecoder
     , Build, getBuild, buildDecoder
     )
@@ -26,6 +27,11 @@ and requests.
 # Responses
 
 @docs expectJson, expectNothing, resolve, problemDecoder
+
+
+# Decoding
+
+@docs with, Labeled, labeled
 
 
 # Pages
@@ -199,6 +205,41 @@ problemDecoder =
             |> Decode.map (Maybe.withDefault Dict.empty)
         )
         (Decode.succeed Nothing)
+
+
+
+-- DECODING
+
+
+{-| One more field, for records with more than `Decode.map8` takes:
+
+    Decode.succeed Summary
+        |> Api.with "id" idDecoder
+        |> Api.with "name" Decode.string
+
+-}
+with : String -> Decoder a -> Decoder (a -> b) -> Decoder b
+with name decoder =
+    Decode.map2 (|>) (Decode.field name decoder)
+
+
+{-| A value the server derived, with what to show for it: `value` is for
+comparing and grouping (`"dts_hd_ma"`), `label` for reading ("DTS-HD MA").
+-}
+type alias Labeled =
+    { value : String
+    , label : String
+    }
+
+
+{-| The value at `name` and its label at `labelName` (usually `name` and
+`name ++ "Label"`).
+-}
+labeled : String -> String -> Decoder Labeled
+labeled name labelName =
+    Decode.map2 Labeled
+        (Decode.field name Decode.string)
+        (Decode.field labelName Decode.string)
 
 
 

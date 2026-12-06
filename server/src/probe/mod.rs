@@ -21,3 +21,18 @@ pub use parse::parse;
 /// stored values: files probed under older rules are probed again on their
 /// next scan.
 pub const PARSER_VERSION: u32 = 1;
+
+/// A real ffprobe report from `tests/fixtures/ffprobe`, parsed, as a probe
+/// would return it.
+#[cfg(test)]
+pub(crate) fn fixture(name: &str) -> ProbeOutput {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ffprobe")
+        .join(format!("{name}.json"));
+    let raw_json = std::fs::read_to_string(&path).expect("the fixture exists");
+
+    ProbeOutput {
+        metadata: parse(raw_json.as_bytes()).expect("the fixture parses"),
+        raw_json,
+    }
+}

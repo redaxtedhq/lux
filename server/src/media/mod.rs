@@ -1,5 +1,5 @@
-//! Media files, their probes and streams: what a scan writes, and the search
-//! over them.
+//! Media files, their probes and streams: what a scan writes, and reading
+//! them back for the API (the list, search, one file).
 //!
 //! A scan walks a library and, for each file, either probes it (new or
 //! changed) and saves the outcome, or just marks it seen (unchanged). Either
@@ -7,6 +7,8 @@
 //! completes, files without that stamp are swept. Each save is one
 //! transaction, so a file's probe and streams are always replaced together.
 
+pub mod labels;
+mod read;
 mod search;
 mod streams;
 
@@ -14,7 +16,11 @@ use std::time::Duration;
 
 use sqlx::{SqliteConnection, SqlitePool};
 
-pub use search::{SearchHit, search};
+pub use labels::Resolution;
+pub use read::{
+    AudioSummary, AudioTrack, FileFinding, Filter, MediaFile, MediaFileSummary, Probe, Report,
+    SubtitleTrack, VideoSummary, VideoTrack, find, list, recently_probed, report,
+};
 
 use crate::ids::{LibraryId, LibraryScanId, MediaFileId};
 use crate::probe::{PARSER_VERSION, ProbeOutput};

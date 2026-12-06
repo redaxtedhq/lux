@@ -31,7 +31,11 @@ config =
     , NoExposingEverything.rule
     , NoImportingEverything.rule []
     , NoMissingTypeAnnotation.rule
+
+    -- `main`'s type names Main's model and messages, which nothing else
+    -- can import anyway.
     , NoMissingTypeExpose.rule
+        |> Review.Rule.ignoreErrorsForFiles [ "src/Main.elm" ]
     , NoPrematureLetComputation.rule
     , NoUnused.CustomTypeConstructorArgs.rule
     , NoUnused.CustomTypeConstructors.rule []

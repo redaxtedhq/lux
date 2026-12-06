@@ -26,8 +26,8 @@ use serde::{Deserialize, Serialize};
 
 pub use progress::{LibraryProgress, Progress};
 pub use store::{
-    CreateError, Ending, Plan, Target, begin_library, create, find, finish, finish_library,
-    mark_interrupted,
+    CreateError, Ending, Plan, Target, begin_library, create, find, find_in, finish,
+    finish_library, mark_interrupted,
 };
 
 use crate::ids::{LibraryId, LibraryScanId, ScanId};

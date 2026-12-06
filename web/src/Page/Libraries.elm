@@ -16,6 +16,7 @@ list again as each library's part of it finishes, for the new scan times.
 import Api
 import Api.Event as Event
 import Api.Library as Library exposing (Library)
+import Api.Preferences exposing (Preferences)
 import Api.Scan as Scan exposing (Scan)
 import Dict exposing (Dict)
 import EventStream
@@ -24,7 +25,6 @@ import Freshness
 import Html exposing (Html, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, autofocus, class, disabled, id, novalidate, type_)
 import Html.Events exposing (onClick, onSubmit)
-import Iso8601
 import Process
 import Remote exposing (Remote(..))
 import Task
@@ -697,8 +697,8 @@ isNotFound error =
 -- VIEW
 
 
-view : Time.Zone -> Model -> Html Msg
-view zone model =
+view : Preferences -> Model -> Html Msg
+view preferences model =
     div []
         [ Ui.Page.header
             { title = "Libraries"
@@ -726,13 +726,14 @@ view zone model =
                         { onCancel = CancelScanClicked
                         , onDismiss = DismissScanClicked
                         , isCancelling = model.scanRequest == Cancelling
+                        , preferences = preferences
                         }
                         scan
                     ]
 
             Nothing ->
                 text ""
-        , div [ class "mt-8" ] [ viewLibraries zone model ]
+        , div [ class "mt-8" ] [ viewLibraries preferences model ]
         , case model.dialog of
             Just (FormDialog form) ->
                 viewForm form
@@ -750,8 +751,8 @@ addButton =
     Button.view Button.Primary [ onClick AddClicked ] "Add library"
 
 
-viewLibraries : Time.Zone -> Model -> Html Msg
-viewLibraries zone model =
+viewLibraries : Preferences -> Model -> Html Msg
+viewLibraries preferences model =
     case model.libraries of
         Loading ->
             p [ class "text-sm text-gray-500" ] [ text "Loading libraries…" ]
@@ -776,11 +777,11 @@ viewLibraries zone model =
                 [ attribute "role" "list"
                 , class "divide-y divide-gray-100 rounded-lg bg-white px-6 shadow-xs ring-1 ring-gray-900/5"
                 ]
-                (List.map (viewLibrary zone model) libraries)
+                (List.map (viewLibrary preferences model) libraries)
 
 
-viewLibrary : Time.Zone -> Model -> Library -> Html Msg
-viewLibrary zone model library =
+viewLibrary : Preferences -> Model -> Library -> Html Msg
+viewLibrary preferences model library =
     li [ class "flex items-center justify-between gap-x-6 py-5" ]
         [ div [ class "min-w-0" ]
             [ div [ class "flex items-center gap-x-3" ]
@@ -799,7 +800,7 @@ viewLibrary zone model library =
             , div [ class "mt-1 flex items-center gap-x-2 text-xs/5 text-gray-500" ]
                 [ p [ class "truncate font-mono" ] [ text library.path ]
                 , span [ attribute "aria-hidden" "true" ] [ text "·" ]
-                , p [ class "whitespace-nowrap" ] (lastScanned zone library.lastScannedAt)
+                , p [ class "whitespace-nowrap" ] (lastScanned preferences library.lastScannedAt)
                 ]
             ]
         , div [ class "flex flex-none items-center gap-x-4" ]
@@ -851,12 +852,12 @@ isBeingScanned model library =
             False
 
 
-lastScanned : Time.Zone -> Maybe Time.Posix -> List (Html msg)
-lastScanned zone scannedAt =
+lastScanned : Preferences -> Maybe Time.Posix -> List (Html msg)
+lastScanned preferences scannedAt =
     case scannedAt of
         Just time ->
             [ text "Last scanned "
-            , Html.node "time" [ attribute "datetime" (Iso8601.fromTime time) ] [ text (Format.dateTime zone time) ]
+            , Format.dateTime preferences time
             ]
 
         Nothing ->

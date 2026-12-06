@@ -1,5 +1,5 @@
 module Api.Audit exposing
-    ( Overview, Audit, Severity(..), Finding
+    ( Overview, Audit, Finding
     , Run, RunId, runIdToString, RunStatus(..), isRunning
     , overviewDecoder, auditDecoder, findingDecoder, runDecoder, runIdDecoder, runStatusDecoder
     , overview, get, findings, startRun, activeRun, getRun
@@ -9,7 +9,7 @@ module Api.Audit exposing
 (their findings). They run all at once, when the user asks, as a quick
 background job; the findings are the last completed run's.
 
-@docs Overview, Audit, Severity, Finding
+@docs Overview, Audit, Finding
 @docs Run, RunId, runIdToString, RunStatus, isRunning
 @docs overviewDecoder, auditDecoder, findingDecoder, runDecoder, runIdDecoder, runStatusDecoder
 @docs overview, get, findings, startRun, activeRun, getRun
@@ -19,6 +19,7 @@ background job; the findings are the last completed run's.
 import Api
 import Api.Library as Library
 import Api.MediaFile as MediaFile
+import Api.Severity as Severity exposing (Severity)
 import Iso8601
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
@@ -49,12 +50,6 @@ type alias Audit =
     }
 
 
-type Severity
-    = Info
-    | Warning
-    | Error
-
-
 {-| A file that breaks an audit.
 -}
 type alias Finding =
@@ -76,6 +71,10 @@ type alias Run =
     , error : Maybe String
     , startedAt : Time.Posix
     , finishedAt : Maybe Time.Posix
+
+    -- How many findings it made, counting a file once per audit it breaks.
+    -- `Nothing` unless it completed.
+    , findingCount : Maybe Int
     }
 
 
@@ -119,14 +118,7 @@ auditDecoder =
         (Decode.field "slug" Decode.string)
         (Decode.field "name" Decode.string)
         (Decode.field "description" Decode.string)
-        (Decode.field "severity"
-            (enum
-                [ ( "info", Info )
-                , ( "warning", Warning )
-                , ( "error", Error )
-                ]
-            )
-        )
+        (Decode.field "severity" Severity.decoder)
         (Decode.field "findingCount" (Decode.nullable Decode.int))
 
 
@@ -142,12 +134,13 @@ findingDecoder =
 
 runDecoder : Decoder Run
 runDecoder =
-    Decode.map5 Run
+    Decode.map6 Run
         (Decode.field "id" runIdDecoder)
         (Decode.field "status" runStatusDecoder)
         (Decode.field "error" (Decode.nullable Decode.string))
         (Decode.field "startedAt" Iso8601.decoder)
         (Decode.field "finishedAt" (Decode.nullable Iso8601.decoder))
+        (Decode.field "findingCount" (Decode.nullable Decode.int))
 
 
 runIdDecoder : Decoder RunId

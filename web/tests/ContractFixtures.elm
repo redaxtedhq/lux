@@ -5,9 +5,13 @@ module ContractFixtures exposing
     , auditRunRunning
     , audits
     , auditsNeverRun
+    , dashboard
     , errorAuditNotFound
     , errorAuditRunning
+    , errorBackupRunning
     , errorLibraryNotFound
+    , errorMediaFileNotFound
+    , errorProbeNotFound
     , errorScanRunning
     , errorValidationFailed
     , eventAuditRunFinished
@@ -19,10 +23,16 @@ module ContractFixtures exposing
     , eventScanProgress
     , eventScanStarted
     , health
+    , history
     , libraries
     , libraryFields
+    , mediaFile
+    , mediaFileNotProbed
+    , mediaFiles
     , noActiveAuditRun
     , noActiveScan
+    , preferences
+    , preferencesChosen
     , scanFinished
     , scanRunning
     , startScanAll
@@ -77,6 +87,7 @@ auditRunFailed : String
 auditRunFailed =
     """{
   "error": "the database failed; the server's log has the details",
+  "findingCount": null,
   "finishedAt": "2025-12-06T09:18:20.042Z",
   "id": "01938f2c-0000-7000-8000-000000000003",
   "startedAt": "2025-12-06T09:18:20.000Z",
@@ -88,6 +99,7 @@ auditRunRunning : String
 auditRunRunning =
     """{
   "error": null,
+  "findingCount": null,
   "finishedAt": null,
   "id": "01938f2c-0000-7000-8000-000000000002",
   "startedAt": "2025-12-06T09:16:40.000Z",
@@ -180,6 +192,7 @@ audits =
   "isOutdated": true,
   "lastRun": {
     "error": null,
+    "findingCount": 28,
     "finishedAt": "2025-12-06T09:15:01.234Z",
     "id": "01938f2c-0000-7000-8000-000000000001",
     "startedAt": "2025-12-06T09:15:00.000Z",
@@ -275,6 +288,219 @@ auditsNeverRun =
 }"""
 
 
+dashboard : String
+dashboard =
+    """{
+  "audio": {
+    "formats": [
+      {
+        "files": 610,
+        "key": "eac3",
+        "label": "E-AC-3"
+      },
+      {
+        "files": 288,
+        "key": "true_hd",
+        "label": "TrueHD"
+      },
+      {
+        "files": 240,
+        "key": "dts_hd_ma",
+        "label": "DTS-HD MA"
+      },
+      {
+        "files": 203,
+        "key": "aac",
+        "label": "AAC"
+      }
+    ],
+    "immersive": [
+      {
+        "files": 301,
+        "key": "dolby_atmos",
+        "label": "Dolby Atmos"
+      },
+      {
+        "files": 12,
+        "key": "dts_x",
+        "label": "DTS:X"
+      }
+    ],
+    "layouts": [
+      {
+        "files": 870,
+        "key": "surround_51",
+        "label": "5.1"
+      },
+      {
+        "files": 300,
+        "key": "surround_71",
+        "label": "7.1"
+      },
+      {
+        "files": 170,
+        "key": "stereo",
+        "label": "Stereo"
+      },
+      {
+        "files": 1,
+        "key": "other",
+        "label": "Other"
+      }
+    ]
+  },
+  "audits": {
+    "files": {
+      "error": 3,
+      "info": 6,
+      "warning": 17
+    },
+    "isOutdated": true,
+    "lastRun": {
+      "error": null,
+      "findingCount": 28,
+      "finishedAt": "2025-12-06T09:15:01.234Z",
+      "id": "01938f2c-0000-7000-8000-000000000001",
+      "startedAt": "2025-12-06T09:15:00.000Z",
+      "status": "completed"
+    }
+  },
+  "libraries": [
+    {
+      "durationMs": 5437000000,
+      "files": 812,
+      "isEnabled": true,
+      "lastScan": {
+        "error": null,
+        "finishedAt": "2025-12-06T09:12:25.678Z",
+        "scanId": "01938f2b-0000-7000-8000-000000000001",
+        "status": "completed"
+      },
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "name": "Movies",
+      "probeFailures": 1,
+      "sizeBytes": 14302000000000
+    },
+    {
+      "durationMs": 1470000000,
+      "files": 530,
+      "isEnabled": false,
+      "lastScan": {
+        "error": "its directory has no media files, but 3 are stored from earlier scans. Is the share mounted? Nothing was removed",
+        "finishedAt": "2025-12-06T09:13:20.499Z",
+        "scanId": "01938f2b-0000-7000-8000-000000000002",
+        "status": "failed"
+      },
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+      "name": "TV shows",
+      "probeFailures": 0,
+      "sizeBytes": 1250000000000
+    }
+  ],
+  "recentlyProbed": [
+    {
+      "audio": {
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1"
+      },
+      "displayName": "Dune (2021)",
+      "durationMs": 9351040,
+      "id": "01938f2d-0000-7000-8000-000000000002",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Dune (2021).mkv",
+      "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+      "probeError": null,
+      "probedAt": "2025-12-06T09:12:20.000Z",
+      "sizeBytes": 61234567890,
+      "video": {
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "width": 3840
+      }
+    },
+    {
+      "audio": null,
+      "displayName": "Half downloaded",
+      "durationMs": null,
+      "id": "01938f2d-0000-7000-8000-000000000003",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Half downloaded.mkv",
+      "path": "/media/movies/Half downloaded.mkv",
+      "probeError": "ffprobe couldn't read it: Invalid data found when processing input",
+      "probedAt": "2025-12-06T09:12:25.000Z",
+      "sizeBytes": 1048576,
+      "video": null
+    }
+  ],
+  "totals": {
+    "durationMs": 6907000000,
+    "files": 1342,
+    "probeFailures": 1,
+    "sizeBytes": 15552000000000
+  },
+  "video": {
+    "codecs": [
+      {
+        "files": 760,
+        "key": "h264",
+        "label": "H.264"
+      },
+      {
+        "files": 581,
+        "key": "hevc",
+        "label": "HEVC"
+      }
+    ],
+    "hdrFormats": [
+      {
+        "files": 940,
+        "key": "sdr",
+        "label": "SDR"
+      },
+      {
+        "files": 251,
+        "key": "dolby_vision",
+        "label": "Dolby Vision"
+      },
+      {
+        "files": 150,
+        "key": "hdr10",
+        "label": "HDR10"
+      }
+    ],
+    "resolutions": [
+      {
+        "files": 901,
+        "key": "1080p",
+        "label": "1080p"
+      },
+      {
+        "files": 402,
+        "key": "2160p",
+        "label": "2160p"
+      },
+      {
+        "files": 38,
+        "key": "sd",
+        "label": "SD"
+      }
+    ]
+  }
+}"""
+
+
 errorAuditNotFound : String
 errorAuditNotFound =
     """{
@@ -293,12 +519,39 @@ errorAuditRunning =
 }"""
 
 
+errorBackupRunning : String
+errorBackupRunning =
+    """{
+  "code": "backup_running",
+  "fields": null,
+  "message": "a backup is being made; wait for it to finish"
+}"""
+
+
 errorLibraryNotFound : String
 errorLibraryNotFound =
     """{
   "code": "library_not_found",
   "fields": null,
   "message": "no library has this id"
+}"""
+
+
+errorMediaFileNotFound : String
+errorMediaFileNotFound =
+    """{
+  "code": "media_file_not_found",
+  "fields": null,
+  "message": "no media file has this id"
+}"""
+
+
+errorProbeNotFound : String
+errorProbeNotFound =
+    """{
+  "code": "probe_not_found",
+  "fields": null,
+  "message": "the file couldn't be probed, so there's no report"
 }"""
 
 
@@ -463,6 +716,118 @@ health =
 }"""
 
 
+history : String
+history =
+    """{
+  "page": 1,
+  "pageSize": 50,
+  "results": [
+    {
+      "error": "the database failed; the server's log has the details",
+      "findingCount": null,
+      "finishedAt": "2025-12-06T09:18:20.042Z",
+      "id": "01938f2c-0000-7000-8000-000000000003",
+      "startedAt": "2025-12-06T09:18:20.000Z",
+      "status": "failed",
+      "type": "audit_run"
+    },
+    {
+      "error": null,
+      "finishedAt": "2025-12-06T09:13:20.500Z",
+      "id": "01938f2b-0000-7000-8000-000000000002",
+      "isCancelling": false,
+      "libraries": [
+        {
+          "error": "its directory has no media files, but 3 are stored from earlier scans. Is the share mounted? Nothing was removed",
+          "files": {
+            "failed": 0,
+            "found": 0,
+            "probed": 0,
+            "removed": 0,
+            "toProbe": 0,
+            "unchanged": 0
+          },
+          "finishedAt": "2025-12-06T09:13:20.499Z",
+          "id": "01938f2b-0000-7000-8000-000000000021",
+          "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+          "libraryName": "TV shows",
+          "startedAt": "2025-12-06T09:13:20.001Z",
+          "status": "failed"
+        }
+      ],
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+      "startedAt": "2025-12-06T09:13:20.000Z",
+      "status": "completed",
+      "type": "scan"
+    },
+    {
+      "error": null,
+      "finishedAt": null,
+      "id": "01938f2b-0000-7000-8000-000000000001",
+      "isCancelling": false,
+      "libraries": [
+        {
+          "error": null,
+          "files": {
+            "failed": 1,
+            "found": 1204,
+            "probed": 13,
+            "removed": 2,
+            "toProbe": 14,
+            "unchanged": 1190
+          },
+          "finishedAt": "2025-12-06T09:12:25.678Z",
+          "id": "01938f2b-0000-7000-8000-000000000011",
+          "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a50",
+          "libraryName": "Anime",
+          "startedAt": "2025-12-06T09:11:40.010Z",
+          "status": "completed"
+        },
+        {
+          "error": null,
+          "files": {
+            "failed": 0,
+            "found": 812,
+            "probed": 5,
+            "removed": 0,
+            "toProbe": 22,
+            "unchanged": 790
+          },
+          "finishedAt": null,
+          "id": "01938f2b-0000-7000-8000-000000000012",
+          "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+          "libraryName": "Movies",
+          "startedAt": "2025-12-06T09:12:25.700Z",
+          "status": "running"
+        },
+        {
+          "error": null,
+          "files": {
+            "failed": 0,
+            "found": 0,
+            "probed": 0,
+            "removed": 0,
+            "toProbe": null,
+            "unchanged": 0
+          },
+          "finishedAt": null,
+          "id": "01938f2b-0000-7000-8000-000000000013",
+          "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+          "libraryName": "TV shows",
+          "startedAt": null,
+          "status": "pending"
+        }
+      ],
+      "libraryId": null,
+      "startedAt": "2025-12-06T09:11:40.000Z",
+      "status": "running",
+      "type": "scan"
+    }
+  ],
+  "total": 3
+}"""
+
+
 libraries : String
 libraries =
     """[
@@ -496,6 +861,253 @@ libraryFields =
 }"""
 
 
+mediaFile : String
+mediaFile =
+    """{
+  "audio": {
+    "format": "true_hd",
+    "formatLabel": "TrueHD",
+    "immersive": "dolby_atmos",
+    "immersiveLabel": "Dolby Atmos",
+    "language": "eng",
+    "layout": "surround_71",
+    "layoutLabel": "7.1"
+  },
+  "createdAt": "2025-11-24T16:00:00.000Z",
+  "displayName": "Dune (2021)",
+  "durationMs": 9351040,
+  "findings": [
+    {
+      "name": "Low-bitrate 2160p video",
+      "severity": "error",
+      "slug": "low-2160p-bitrate"
+    }
+  ],
+  "id": "01938f2d-0000-7000-8000-000000000002",
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+  "libraryName": "Movies",
+  "modifiedAt": "2023-11-14T22:13:20.000Z",
+  "name": "Dune (2021).mkv",
+  "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+  "probe": {
+    "audio": [
+      {
+        "bitRateBps": null,
+        "channelLayout": "7.1",
+        "channels": 8,
+        "codec": "truehd",
+        "disposition": {
+          "captions": false,
+          "default": true,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "index": 1,
+        "isLossless": true,
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1",
+        "profile": null,
+        "sampleRateHz": 48000,
+        "title": "TrueHD Atmos 7.1"
+      },
+      {
+        "bitRateBps": 768000,
+        "channelLayout": "5.1(side)",
+        "channels": 6,
+        "codec": "eac3",
+        "disposition": {
+          "captions": false,
+          "default": false,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "format": "eac3",
+        "formatLabel": "E-AC-3",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "index": 2,
+        "isLossless": false,
+        "language": "eng",
+        "layout": "surround_51",
+        "layoutLabel": "5.1",
+        "profile": "Dolby Digital Plus + Dolby Atmos",
+        "sampleRateHz": 48000,
+        "title": null
+      }
+    ],
+    "bitRateBps": 52386000,
+    "container": "mkv",
+    "containerLabel": "MKV",
+    "durationMs": 9351040,
+    "ffprobeVersion": "7.1.1",
+    "parserVersion": 1,
+    "subtitles": [
+      {
+        "codec": "hdmv_pgs_subtitle",
+        "codecLabel": "PGS",
+        "disposition": {
+          "captions": false,
+          "default": false,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": true,
+          "original": false,
+          "visualImpaired": false
+        },
+        "index": 3,
+        "language": "eng",
+        "title": "SDH"
+      }
+    ],
+    "tookMs": 184,
+    "video": [
+      {
+        "bitDepth": 10,
+        "bitRateBps": null,
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "colorPrimaries": "bt2020",
+        "colorSpace": "bt2020nc",
+        "colorTransfer": "smpte2084",
+        "disposition": {
+          "captions": false,
+          "default": true,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "dolbyVision": {
+          "compatibilityId": 1,
+          "hasBaseLayer": true,
+          "hasEnhancementLayer": false,
+          "hasRpu": true,
+          "level": 6,
+          "profile": 8
+        },
+        "frameRate": 23.976,
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "index": 0,
+        "language": null,
+        "pixelFormat": "yuv420p10le",
+        "profile": "Main 10",
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "title": null,
+        "width": 3840
+      }
+    ]
+  },
+  "probeError": null,
+  "probedAt": "2025-12-06T09:12:20.000Z",
+  "sizeBytes": 61234567890,
+  "updatedAt": "2025-12-06T09:12:20.000Z",
+  "video": {
+    "codec": "hevc",
+    "codecLabel": "HEVC",
+    "hdrFormat": "dolby_vision",
+    "hdrLabel": "Dolby Vision",
+    "height": 1606,
+    "resolution": "2160p",
+    "resolutionLabel": "2160p",
+    "width": 3840
+  }
+}"""
+
+
+mediaFileNotProbed : String
+mediaFileNotProbed =
+    """{
+  "audio": null,
+  "createdAt": "2025-12-06T09:12:25.000Z",
+  "displayName": "Half downloaded",
+  "durationMs": null,
+  "findings": [],
+  "id": "01938f2d-0000-7000-8000-000000000003",
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+  "libraryName": "Movies",
+  "modifiedAt": "2025-12-05T02:00:00.000Z",
+  "name": "Half downloaded.mkv",
+  "path": "/media/movies/Half downloaded.mkv",
+  "probe": null,
+  "probeError": "ffprobe couldn't read it: Invalid data found when processing input",
+  "probedAt": "2025-12-06T09:12:25.000Z",
+  "sizeBytes": 1048576,
+  "updatedAt": "2025-12-06T09:12:25.000Z",
+  "video": null
+}"""
+
+
+mediaFiles : String
+mediaFiles =
+    """{
+  "page": 1,
+  "pageSize": 50,
+  "results": [
+    {
+      "audio": {
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1"
+      },
+      "displayName": "Dune (2021)",
+      "durationMs": 9351040,
+      "id": "01938f2d-0000-7000-8000-000000000002",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Dune (2021).mkv",
+      "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+      "probeError": null,
+      "probedAt": "2025-12-06T09:12:20.000Z",
+      "sizeBytes": 61234567890,
+      "video": {
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "width": 3840
+      }
+    },
+    {
+      "audio": null,
+      "displayName": "Half downloaded",
+      "durationMs": null,
+      "id": "01938f2d-0000-7000-8000-000000000003",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Half downloaded.mkv",
+      "path": "/media/movies/Half downloaded.mkv",
+      "probeError": "ffprobe couldn't read it: Invalid data found when processing input",
+      "probedAt": "2025-12-06T09:12:25.000Z",
+      "sizeBytes": 1048576,
+      "video": null
+    }
+  ],
+  "total": 1342
+}"""
+
+
 noActiveAuditRun : String
 noActiveAuditRun =
     """null"""
@@ -504,6 +1116,26 @@ noActiveAuditRun =
 noActiveScan : String
 noActiveScan =
     """null"""
+
+
+preferences : String
+preferences =
+    """{
+  "dateFormat": "month_day_year",
+  "numberFormat": "comma_period",
+  "timeFormat": "twenty_four_hour",
+  "timeZone": null
+}"""
+
+
+preferencesChosen : String
+preferencesChosen =
+    """{
+  "dateFormat": "day_month_year",
+  "numberFormat": "space_comma",
+  "timeFormat": "twelve_hour",
+  "timeZone": "Europe/Berlin"
+}"""
 
 
 scanFinished : String

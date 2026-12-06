@@ -1,0 +1,52 @@
+{
+  "page": 1,
+  "pageSize": 50,
+  "results": [
+    {
+      "audio": {
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1"
+      },
+      "displayName": "Dune (2021)",
+      "durationMs": 9351040,
+      "id": "01938f2d-0000-7000-8000-000000000002",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Dune (2021).mkv",
+      "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+      "probeError": null,
+      "probedAt": "2025-12-06T09:12:20.000Z",
+      "sizeBytes": 61234567890,
+      "video": {
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "width": 3840
+      }
+    },
+    {
+      "audio": null,
+      "displayName": "Half downloaded",
+      "durationMs": null,
+      "id": "01938f2d-0000-7000-8000-000000000003",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+      "libraryName": "Movies",
+      "name": "Half downloaded.mkv",
+      "path": "/media/movies/Half downloaded.mkv",
+      "probeError": "ffprobe couldn't read it: Invalid data found when processing input",
+      "probedAt": "2025-12-06T09:12:25.000Z",
+      "sizeBytes": 1048576,
+      "video": null
+    }
+  ],
+  "total": 1342
+}

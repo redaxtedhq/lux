@@ -81,6 +81,7 @@
   "isOutdated": true,
   "lastRun": {
     "error": null,
+    "findingCount": 28,
     "finishedAt": "2025-12-06T09:15:01.234Z",
     "id": "01938f2c-0000-7000-8000-000000000001",
     "startedAt": "2025-12-06T09:15:00.000Z",

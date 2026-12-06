@@ -4,15 +4,19 @@
 //! in SQLite, and serves a JSON API plus the web app that reads it.
 
 pub mod audits;
+pub mod backup;
 pub mod config;
+pub mod dashboard;
 pub mod db;
 pub mod events;
+pub mod history;
 pub mod http;
 pub mod ids;
 pub mod jobs;
 pub mod libraries;
 pub mod media;
 pub mod pagination;
+pub mod preferences;
 pub mod probe;
 pub mod scans;
 pub mod server;

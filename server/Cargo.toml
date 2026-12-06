@@ -27,8 +27,9 @@ sqlx = { version = "0.9.1", default-features = false, features = [
 ] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
-# CancellationToken and TaskTracker, for stopping a scan and waiting for it.
-tokio-util = { version = "0.7.20", features = ["rt"] }
+# CancellationToken and TaskTracker, for stopping a scan and waiting for it;
+# ReaderStream, for sending a backup.
+tokio-util = { version = "0.7.20", features = ["io", "rt"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["catch-panic", "request-id", "timeout", "trace"] }
 tracing = "0.1.44"

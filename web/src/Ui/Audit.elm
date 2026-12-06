@@ -3,29 +3,30 @@ module Ui.Audit exposing (findingCount, severity)
 {-| How an audit is shown, wherever it is.
 -}
 
-import Api.Audit as Audit
+import Api.Preferences exposing (Preferences)
+import Api.Severity as Severity exposing (Severity)
 import Format
 import Html exposing (Html)
 import Ui.Badge as Badge
 
 
-severity : Audit.Severity -> Html msg
+severity : Severity -> Html msg
 severity level =
     case level of
-        Audit.Error ->
+        Severity.Error ->
             Badge.view Badge.Red "Error"
 
-        Audit.Warning ->
+        Severity.Warning ->
             Badge.view Badge.Yellow "Warning"
 
-        Audit.Info ->
+        Severity.Info ->
             Badge.view Badge.Gray "Info"
 
 
 {-| "3 files", "1 file", "No files", or "Not run yet".
 -}
-findingCount : Maybe Int -> String
-findingCount count =
+findingCount : Preferences -> Maybe Int -> String
+findingCount preferences count =
     case count of
         Nothing ->
             "Not run yet"
@@ -37,4 +38,4 @@ findingCount count =
             "1 file"
 
         Just n ->
-            Format.count n ++ " files"
+            Format.count preferences n ++ " files"

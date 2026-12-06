@@ -12,18 +12,17 @@ changed since the findings).
 import Api
 import Api.Audit as Audit exposing (Audit, Overview, Run)
 import Api.Event as Event
+import Api.Preferences exposing (Preferences)
 import EventStream
 import Format
 import Freshness
 import Html exposing (Html, a, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled)
 import Html.Events exposing (onClick)
-import Iso8601
 import Process
 import Remote exposing (Remote(..))
 import Route
 import Task
-import Time
 import Ui.Audit
 import Ui.Button as Button
 import Ui.Icon as Icon
@@ -379,8 +378,8 @@ problemCode error =
 -- VIEW
 
 
-view : Time.Zone -> Model -> Html Msg
-view zone model =
+view : Preferences -> Model -> Html Msg
+view preferences model =
     div []
         [ Ui.Page.header
             { title = "Audits"
@@ -416,12 +415,12 @@ view zone model =
 
             Nothing ->
                 text ""
-        , div [ class "mt-8" ] [ viewOverview zone model ]
+        , div [ class "mt-8" ] [ viewOverview preferences model ]
         ]
 
 
-viewOverview : Time.Zone -> Model -> Html Msg
-viewOverview zone model =
+viewOverview : Preferences -> Model -> Html Msg
+viewOverview preferences model =
     case model.overview of
         Loading ->
             p [ class "text-sm text-gray-500" ] [ text "Loading the audits…" ]
@@ -433,7 +432,7 @@ viewOverview zone model =
         Loaded overview ->
             div []
                 [ p [ attribute "role" "status", class "text-sm text-gray-500" ]
-                    (lastRun zone model overview)
+                    (lastRun preferences model overview)
                 , if overview.isOutdated && not (isRunning model) then
                     p [ class "mt-2 text-sm text-yellow-800" ]
                         [ text "Files have been added or changed since then, so some findings may be out of date. Run the audits again to bring them up to date." ]
@@ -444,12 +443,12 @@ viewOverview zone model =
                     [ attribute "role" "list"
                     , class "mt-4 divide-y divide-gray-100 rounded-lg bg-white shadow-xs ring-1 ring-gray-900/5"
                     ]
-                    (List.map viewAudit overview.audits)
+                    (List.map (viewAudit preferences) overview.audits)
                 ]
 
 
-lastRun : Time.Zone -> Model -> Overview -> List (Html msg)
-lastRun zone model overview =
+lastRun : Preferences -> Model -> Overview -> List (Html msg)
+lastRun preferences model overview =
     if isRunning model then
         [ text "Running the audits…" ]
 
@@ -461,15 +460,15 @@ lastRun zone model overview =
                         Maybe.withDefault run.startedAt run.finishedAt
                 in
                 [ text "Last run "
-                , Html.node "time" [ attribute "datetime" (Iso8601.fromTime finished) ] [ text (Format.dateTime zone finished) ]
+                , Format.dateTime preferences finished
                 ]
 
             Nothing ->
                 [ text "The audits haven't run yet. Run them to check your files." ]
 
 
-viewAudit : Audit -> Html msg
-viewAudit audit =
+viewAudit : Preferences -> Audit -> Html msg
+viewAudit preferences audit =
     li [ class "relative flex items-center justify-between gap-x-6 px-6 py-5 hover:bg-gray-50" ]
         [ div [ class "min-w-0" ]
             [ div [ class "flex items-center gap-x-3" ]
@@ -494,7 +493,7 @@ viewAudit audit =
                         "text-gray-500"
                     )
                 ]
-                [ text (Ui.Audit.findingCount audit.findingCount) ]
+                [ text (Ui.Audit.findingCount preferences audit.findingCount) ]
             , Icon.view "size-5 text-gray-400" Icon.forward
             ]
         ]

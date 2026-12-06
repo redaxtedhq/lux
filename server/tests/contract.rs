@@ -16,11 +16,22 @@ use std::path::{Path, PathBuf};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use lux::audits::{Audit, AuditRun, AuditRunStatus, Finding, Overview, RULES};
+use lux::dashboard::{
+    AudioBreakdown, AuditsSummary, Count, Dashboard, FilesBySeverity, LastScan, LibraryStats,
+    Totals, VideoBreakdown,
+};
 use lux::events::Event;
+use lux::history::HistoryEntry;
 use lux::http::events::{Message, Resync};
 use lux::http::{ApiError, Health};
 use lux::libraries::{Library, LibraryFields};
+use lux::media::{
+    AudioSummary, AudioTrack, FileFinding, MediaFile, MediaFileSummary, Probe, Resolution,
+    SubtitleTrack, VideoSummary, VideoTrack,
+};
 use lux::pagination::Page;
+use lux::preferences::{DateFormat, NumberFormat, Preferences, TimeFormat};
+use lux::probe::{Disposition, DolbyVision};
 use lux::scans::{FileCounts, LibraryScan, LibraryScanStatus, Scan, ScanStatus, StartScan};
 use lux::timestamp::Timestamp;
 use lux::validation::FieldErrors;
@@ -159,10 +170,66 @@ async fn fixtures() -> Vec<Fixture> {
             },
         ),
         response("event-resync", &Message::Resync(Resync {})),
+        request(
+            "preferences",
+            &Preferences {
+                date_format: DateFormat::MonthDayYear,
+                time_format: TimeFormat::TwentyFourHour,
+                number_format: NumberFormat::CommaPeriod,
+                time_zone: None,
+            },
+        ),
+        request(
+            "preferences-chosen",
+            &Preferences {
+                date_format: DateFormat::DayMonthYear,
+                time_format: TimeFormat::TwelveHour,
+                number_format: NumberFormat::SpaceComma,
+                time_zone: Some("Europe/Berlin".into()),
+            },
+        ),
+        response(
+            "media-files",
+            &Page {
+                results: vec![dune_summary(), broken_summary()],
+                total: 1342,
+                page: 1,
+                page_size: 50,
+            },
+        ),
+        response("media-file", &dune()),
+        response("dashboard", &dashboard()),
+        response(
+            "media-file-not-probed",
+            &MediaFile {
+                summary: broken_summary(),
+                modified_at: Timestamp::from_millis(1_764_900_000_000),
+                created_at: Timestamp::from_millis(1_765_012_345_000),
+                updated_at: Timestamp::from_millis(1_765_012_345_000),
+                probe: None,
+                findings: vec![],
+            },
+        ),
+        response(
+            "history",
+            &Page {
+                results: vec![
+                    HistoryEntry::AuditRun(failed_audit_run()),
+                    HistoryEntry::Scan(finished_scan()),
+                    HistoryEntry::Scan(running_scan()),
+                ],
+                total: 3,
+                page: 1,
+                page_size: 50,
+            },
+        ),
         error("error-library-not-found", ApiError::LibraryNotFound).await,
         error("error-scan-running", ApiError::ScanRunning).await,
         error("error-audit-running", ApiError::AuditRunning).await,
         error("error-audit-not-found", ApiError::AuditNotFound).await,
+        error("error-media-file-not-found", ApiError::MediaFileNotFound).await,
+        error("error-probe-not-found", ApiError::ProbeNotFound).await,
+        error("error-backup-running", ApiError::BackupRunning).await,
         error(
             "error-validation-failed",
             ApiError::ValidationFailed(fields),
@@ -270,6 +337,8 @@ fn audits() -> Overview {
             error: None,
             started_at: Timestamp::from_millis(1_765_012_500_000),
             finished_at: Some(Timestamp::from_millis(1_765_012_501_234)),
+            // The audits' counts below, added up.
+            finding_count: Some(28),
         }),
         is_outdated: true,
         audits: RULES
@@ -327,6 +396,7 @@ fn running_audit_run() -> AuditRun {
         error: None,
         started_at: Timestamp::from_millis(1_765_012_600_000),
         finished_at: None,
+        finding_count: None,
     }
 }
 
@@ -337,6 +407,278 @@ fn failed_audit_run() -> AuditRun {
         error: Some("the database failed; the server's log has the details".into()),
         started_at: Timestamp::from_millis(1_765_012_700_000),
         finished_at: Some(Timestamp::from_millis(1_765_012_700_042)),
+        finding_count: None,
+    }
+}
+
+fn dashboard() -> Dashboard {
+    let count = |key: &str, label: &str, files: u64| Count {
+        key: key.into(),
+        label: label.into(),
+        files,
+    };
+    let movies = Totals {
+        files: 812,
+        size_bytes: 14_302_000_000_000,
+        duration_ms: 5_437_000_000,
+        probe_failures: 1,
+    };
+    let tv = Totals {
+        files: 530,
+        size_bytes: 1_250_000_000_000,
+        duration_ms: 1_470_000_000,
+        probe_failures: 0,
+    };
+
+    Dashboard {
+        totals: Totals {
+            files: movies.files + tv.files,
+            size_bytes: movies.size_bytes + tv.size_bytes,
+            duration_ms: movies.duration_ms + tv.duration_ms,
+            probe_failures: movies.probe_failures + tv.probe_failures,
+        },
+        libraries: vec![
+            LibraryStats {
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+                name: "Movies".into(),
+                is_enabled: true,
+                totals: movies,
+                last_scan: Some(LastScan {
+                    scan_id: running_scan().id,
+                    status: LibraryScanStatus::Completed,
+                    error: None,
+                    finished_at: Timestamp::from_millis(1_765_012_345_678),
+                }),
+            },
+            LibraryStats {
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52"),
+                name: "TV shows".into(),
+                is_enabled: false,
+                totals: tv,
+                last_scan: Some(LastScan {
+                    scan_id: finished_scan().id,
+                    status: LibraryScanStatus::Failed,
+                    error: finished_scan().libraries[0].error.clone(),
+                    finished_at: Timestamp::from_millis(1_765_012_400_499),
+                }),
+            },
+        ],
+        video: VideoBreakdown {
+            resolutions: vec![
+                count("1080p", "1080p", 901),
+                count("2160p", "2160p", 402),
+                count("sd", "SD", 38),
+            ],
+            hdr_formats: vec![
+                count("sdr", "SDR", 940),
+                count("dolby_vision", "Dolby Vision", 251),
+                count("hdr10", "HDR10", 150),
+            ],
+            codecs: vec![count("h264", "H.264", 760), count("hevc", "HEVC", 581)],
+        },
+        audio: AudioBreakdown {
+            formats: vec![
+                count("eac3", "E-AC-3", 610),
+                count("true_hd", "TrueHD", 288),
+                count("dts_hd_ma", "DTS-HD MA", 240),
+                count("aac", "AAC", 203),
+            ],
+            immersive: vec![
+                count("dolby_atmos", "Dolby Atmos", 301),
+                count("dts_x", "DTS:X", 12),
+            ],
+            layouts: vec![
+                count("surround_51", "5.1", 870),
+                count("surround_71", "7.1", 300),
+                count("stereo", "Stereo", 170),
+                count("other", "Other", 1),
+            ],
+        },
+        audits: AuditsSummary {
+            last_run: audits().last_run,
+            is_outdated: true,
+            files: Some(FilesBySeverity {
+                error: 3,
+                warning: 17,
+                info: 6,
+            }),
+        },
+        recently_probed: vec![dune_summary(), broken_summary()],
+    }
+}
+
+const DUNE_PATH: &str = "/media/movies/Dune (2021)/Dune (2021).mkv";
+
+/// A 4K Dolby Vision film with TrueHD Atmos and an E-AC-3 fallback.
+fn dune_summary() -> MediaFileSummary {
+    MediaFileSummary {
+        id: id("01938f2d-0000-7000-8000-000000000002"),
+        library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+        library_name: "Movies".into(),
+        name: "Dune (2021).mkv".into(),
+        display_name: "Dune (2021)".into(),
+        path: DUNE_PATH.into(),
+        size_bytes: 61_234_567_890,
+        duration_ms: Some(9_351_040),
+        probed_at: Timestamp::from_millis(1_765_012_340_000),
+        probe_error: None,
+        video: Some(VideoSummary {
+            codec: "hevc".into(),
+            codec_label: "HEVC".into(),
+            width: 3840,
+            height: 1606,
+            resolution: Resolution::Uhd,
+            resolution_label: "2160p".into(),
+            hdr_format: "dolby_vision".into(),
+            hdr_label: "Dolby Vision".into(),
+        }),
+        audio: Some(AudioSummary {
+            format: "true_hd".into(),
+            format_label: "TrueHD".into(),
+            immersive: Some("dolby_atmos".into()),
+            immersive_label: Some("Dolby Atmos".into()),
+            layout: "surround_71".into(),
+            layout_label: "7.1".into(),
+            language: Some("eng".into()),
+        }),
+    }
+}
+
+/// A file ffprobe couldn't read.
+fn broken_summary() -> MediaFileSummary {
+    MediaFileSummary {
+        id: id("01938f2d-0000-7000-8000-000000000003"),
+        library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+        library_name: "Movies".into(),
+        name: "Half downloaded.mkv".into(),
+        display_name: "Half downloaded".into(),
+        path: "/media/movies/Half downloaded.mkv".into(),
+        size_bytes: 1_048_576,
+        duration_ms: None,
+        probed_at: Timestamp::from_millis(1_765_012_345_000),
+        probe_error: Some(
+            "ffprobe couldn't read it: Invalid data found when processing input".into(),
+        ),
+        video: None,
+        audio: None,
+    }
+}
+
+fn dune() -> MediaFile {
+    let default = Disposition {
+        default: true,
+        ..Disposition::default()
+    };
+
+    MediaFile {
+        summary: dune_summary(),
+        modified_at: Timestamp::from_millis(1_700_000_000_000),
+        created_at: Timestamp::from_millis(1_764_000_000_000),
+        updated_at: Timestamp::from_millis(1_765_012_340_000),
+        probe: Some(Probe {
+            ffprobe_version: "7.1.1".into(),
+            parser_version: 1,
+            took_ms: 184,
+            container: "mkv".into(),
+            container_label: "MKV".into(),
+            duration_ms: Some(9_351_040),
+            bit_rate_bps: Some(52_386_000),
+            video: vec![VideoTrack {
+                index: 0,
+                codec: "hevc".into(),
+                codec_label: "HEVC".into(),
+                profile: Some("Main 10".into()),
+                width: 3840,
+                height: 1606,
+                resolution: Resolution::Uhd,
+                resolution_label: "2160p".into(),
+                bit_depth: Some(10),
+                frame_rate: Some(23.976),
+                bit_rate_bps: None,
+                pixel_format: Some("yuv420p10le".into()),
+                color_primaries: Some("bt2020".into()),
+                color_space: Some("bt2020nc".into()),
+                color_transfer: Some("smpte2084".into()),
+                hdr_format: "dolby_vision".into(),
+                hdr_label: "Dolby Vision".into(),
+                dolby_vision: Some(DolbyVision {
+                    profile: 8,
+                    level: 6,
+                    compatibility_id: Some(1),
+                    has_rpu: Some(true),
+                    has_enhancement_layer: Some(false),
+                    has_base_layer: Some(true),
+                }),
+                language: None,
+                title: None,
+                disposition: default,
+            }],
+            audio: vec![
+                AudioTrack {
+                    index: 1,
+                    codec: "truehd".into(),
+                    profile: None,
+                    format: "true_hd".into(),
+                    format_label: "TrueHD".into(),
+                    immersive: Some("dolby_atmos".into()),
+                    immersive_label: Some("Dolby Atmos".into()),
+                    is_lossless: true,
+                    channels: Some(8),
+                    channel_layout: Some("7.1".into()),
+                    layout: "surround_71".into(),
+                    layout_label: "7.1".into(),
+                    sample_rate_hz: Some(48_000),
+                    bit_rate_bps: None,
+                    language: Some("eng".into()),
+                    title: Some("TrueHD Atmos 7.1".into()),
+                    disposition: default,
+                },
+                AudioTrack {
+                    index: 2,
+                    codec: "eac3".into(),
+                    profile: Some("Dolby Digital Plus + Dolby Atmos".into()),
+                    format: "eac3".into(),
+                    format_label: "E-AC-3".into(),
+                    immersive: Some("dolby_atmos".into()),
+                    immersive_label: Some("Dolby Atmos".into()),
+                    is_lossless: false,
+                    channels: Some(6),
+                    channel_layout: Some("5.1(side)".into()),
+                    layout: "surround_51".into(),
+                    layout_label: "5.1".into(),
+                    sample_rate_hz: Some(48_000),
+                    bit_rate_bps: Some(768_000),
+                    language: Some("eng".into()),
+                    title: None,
+                    disposition: Disposition::default(),
+                },
+            ],
+            subtitles: vec![SubtitleTrack {
+                index: 3,
+                codec: "hdmv_pgs_subtitle".into(),
+                codec_label: "PGS".into(),
+                language: Some("eng".into()),
+                title: Some("SDH".into()),
+                disposition: Disposition {
+                    hearing_impaired: true,
+                    ..Disposition::default()
+                },
+            }],
+        }),
+        findings: ["low-2160p-bitrate"]
+            .iter()
+            .map(|slug| {
+                let rule = RULES
+                    .iter()
+                    .find(|rule| rule.slug == *slug)
+                    .expect("a known audit");
+                FileFinding {
+                    slug: rule.slug,
+                    name: rule.name,
+                    severity: rule.severity,
+                }
+            })
+            .collect(),
     }
 }
 

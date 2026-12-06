@@ -1,0 +1,5 @@
+{
+  "code": "backup_running",
+  "fields": null,
+  "message": "a backup is being made; wait for it to finish"
+}

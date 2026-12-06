@@ -51,10 +51,7 @@ async fn findings(
     Query(page): Query<PageRequest>,
 ) -> Result<Json<Page<Finding>>, ApiError> {
     let rule = rule(&slug)?;
-    let page = page.check().map_err(|error| ApiError::InvalidRequest {
-        status: StatusCode::BAD_REQUEST,
-        message: error.to_string(),
-    })?;
+    let page = page.check()?;
 
     Ok(Json(audits::findings(&state.db, rule, page).await?))
 }

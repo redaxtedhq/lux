@@ -4,7 +4,7 @@
 //! library, so it can't be moved or removed out from under a running one: see
 //! [`begin_library`] and [`crate::libraries::edit`].
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use super::{FileCounts, LibraryScan, LibraryScanStatus, Scan, ScanStatus};
 use crate::ids::{LibraryId, LibraryScanId, ScanId};
@@ -325,12 +325,19 @@ pub async fn find(pool: &SqlitePool, id: ScanId) -> Result<Option<Scan>, sqlx::E
     // One read transaction, so the scan and its library scans are from the
     // same moment.
     let mut tx = pool.begin().await?;
+    let scan = find_in(&mut tx, id).await?;
+    tx.commit().await?;
 
+    Ok(scan)
+}
+
+/// [`find`], in the caller's transaction.
+pub async fn find_in(conn: &mut SqliteConnection, id: ScanId) -> Result<Option<Scan>, sqlx::Error> {
     let row: Option<ScanRow> = sqlx::query_as(
         "SELECT id, library_id, status, error, started_at, finished_at FROM scans WHERE id = ?",
     )
     .bind(id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else {
         return Ok(None);
@@ -347,10 +354,8 @@ pub async fn find(pool: &SqlitePool, id: ScanId) -> Result<Option<Scan>, sqlx::E
          ORDER BY library_scans.position",
     )
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(conn)
     .await?;
-
-    tx.commit().await?;
 
     Ok(Some(Scan {
         id: row.id,
