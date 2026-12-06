@@ -149,7 +149,7 @@ type Msg
     | ScanClicked Library
     | GotStarted (Result Api.Error Scan)
     | PollTicked
-    | GotScan (Result Api.Error Scan)
+    | GotScan Scan.Id (Result Api.Error Scan)
     | CancelScanClicked
     | GotCancelled (Result Api.Error Scan)
     | DismissScanClicked
@@ -253,7 +253,13 @@ update msg model =
                 ( ifStillOpen number (refuseRemoval error) model, Cmd.none )
 
         GotActiveScan (Ok (Just scan)) ->
-            ( { model | scan = Just scan }, Cmd.none )
+            case model.scan of
+                Nothing ->
+                    ( { model | scan = Just scan }, Cmd.none )
+
+                Just _ ->
+                    -- Already following one, which is newer than this answer.
+                    ( model, Cmd.none )
 
         GotActiveScan (Ok Nothing) ->
             ( model, Cmd.none )
@@ -270,7 +276,14 @@ update msg model =
             startScan (Just library.id) model
 
         GotStarted (Ok scan) ->
-            ( { model | scan = Just scan, scanRequest = NoScanRequest }, Cmd.none )
+            ( { model | scan = Just scan, scanRequest = NoScanRequest }
+            , if Scan.isRunning scan then
+                Cmd.none
+
+              else
+                -- Finished already (an empty library can be that quick).
+                Library.list GotLibraries
+            )
 
         GotStarted (Err error) ->
             ( { model
@@ -292,19 +305,23 @@ update msg model =
         PollTicked ->
             case model.scan of
                 Just scan ->
-                    ( model, Scan.get scan.id GotScan )
+                    ( model, Scan.get scan.id (GotScan scan.id) )
 
                 Nothing ->
                     ( model, Cmd.none )
 
-        GotScan (Ok scan) ->
+        GotScan _ (Ok scan) ->
             followed scan { model | scanProblem = Nothing }
 
-        GotScan (Err error) ->
-            -- Polling goes on, so this clears once the server answers again.
-            ( { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
-            , Cmd.none
-            )
+        GotScan id (Err error) ->
+            if problemCode error == Just "scan_not_found" then
+                forget id model
+
+            else
+                -- Polling goes on, so this clears once the server answers again.
+                ( { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
+                , Cmd.none
+                )
 
         CancelScanClicked ->
             case model.scan of
@@ -331,7 +348,10 @@ update msg model =
             case ( problemCode error, model.scan ) of
                 ( Just "scan_finished", Just scan ) ->
                     -- It finished on its own first.
-                    ( done, Scan.get scan.id GotScan )
+                    ( done, Scan.get scan.id (GotScan scan.id) )
+
+                ( Just "scan_not_found", Just scan ) ->
+                    forget scan.id done
 
                 _ ->
                     ( { done | scanProblem = Just ("Couldn't cancel the scan: " ++ Api.describeError error) }
@@ -375,6 +395,20 @@ followed scan model =
 
         Nothing ->
             ( model, Cmd.none )
+
+
+{-| Stops following scan `id`, which is gone: its library was removed,
+taking it along. The list changed too, and another scan may be running.
+-}
+forget : Scan.Id -> Model -> ( Model, Cmd Msg )
+forget id model =
+    if Maybe.map .id model.scan == Just id then
+        ( { model | scan = Nothing, scanProblem = Nothing }
+        , Cmd.batch [ Library.list GotLibraries, Scan.active GotActiveScan ]
+        )
+
+    else
+        ( model, Cmd.none )
 
 
 {-| A scan is running, or about to.
