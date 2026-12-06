@@ -1,15 +1,21 @@
 //! Libraries: the directories the user wants scanned.
 //!
-//! Plain functions over a pool. Validation (normalized absolute paths, no
-//! nesting, names unique under Unicode case folding) is the caller's job; the
-//! database enforces only unique paths, and names unique ignoring ASCII case.
+//! [`add`] and [`edit`] are what the API calls: they check the user's fields
+//! (see [`validate`]) and then save them. The rest are plain functions over
+//! the table, which trust their input: the database itself enforces only
+//! unique paths, and names unique ignoring ASCII case.
 
+mod validate;
+
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::ids::LibraryId;
 use crate::timestamp::Timestamp;
+use crate::validation::FieldErrors;
 
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct Library {
     pub id: LibraryId,
     pub name: String,
@@ -21,12 +27,87 @@ pub struct Library {
     pub updated_at: Timestamp,
 }
 
-/// What the user chooses about a library, when adding or editing one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the user chooses about a library, when adding or editing one. Also
+/// the API's request body for both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryFields {
     pub name: String,
     pub path: String,
     pub is_enabled: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("no library has this id")]
+    NotFound,
+
+    #[error("some fields are invalid")]
+    Invalid(FieldErrors),
+
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Checks the user's fields and, if they're valid, saves them as a new
+/// library. The name and path are saved normalized.
+pub async fn add(
+    pool: &SqlitePool,
+    fields: &LibraryFields,
+    now: Timestamp,
+) -> Result<Library, SaveError> {
+    let all = list(pool).await?;
+    let fields = validate::check(fields, &all, None)
+        .await
+        .map_err(SaveError::Invalid)?;
+
+    insert(pool, &fields, now).await.map_err(write_error)
+}
+
+/// Like [`add`], but replaces the fields of library `id`.
+pub async fn edit(
+    pool: &SqlitePool,
+    id: LibraryId,
+    fields: &LibraryFields,
+    now: Timestamp,
+) -> Result<Library, SaveError> {
+    let all = list(pool).await?;
+    let current = all
+        .iter()
+        .find(|library| library.id == id)
+        .ok_or(SaveError::NotFound)?;
+    let fields = validate::check(fields, &all, Some(current))
+        .await
+        .map_err(SaveError::Invalid)?;
+
+    update(pool, id, &fields, now)
+        .await
+        .map_err(write_error)?
+        .ok_or(SaveError::NotFound)
+}
+
+/// The checks that run before a write make a unique-constraint violation
+/// unlikely, but a concurrent request can still slip in between. It's the
+/// same mistake to the user, so it gets the same message.
+fn write_error(error: sqlx::Error) -> SaveError {
+    let taken = error
+        .as_database_error()
+        .filter(|error| error.is_unique_violation())
+        .map(|error| error.message().to_owned());
+
+    match taken {
+        Some(message) if message.contains("libraries.name") => {
+            let mut fields = FieldErrors::new();
+            fields.add(validate::NAME, "Another library already has this name.");
+            SaveError::Invalid(fields)
+        }
+        Some(message) if message.contains("libraries.path") => {
+            let mut fields = FieldErrors::new();
+            fields.add(validate::PATH, "Another library already has this path.");
+            SaveError::Invalid(fields)
+        }
+        _ => SaveError::Database(error),
+    }
 }
 
 /// Ordered by name, ignoring ASCII case.
@@ -229,6 +310,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(missing, None);
+    }
+
+    /// What a request that loses a race with another gets: the same field
+    /// error the checks before the write would have given it.
+    #[tokio::test]
+    async fn test_a_name_or_path_taken_at_write_time_is_a_field_error() {
+        let pool = db::open_in_memory().await.unwrap();
+        let now = Timestamp::from_millis(1_000);
+        insert(&pool, &fields("Movies", "/media/movies"), now)
+            .await
+            .unwrap();
+
+        let name = insert(&pool, &fields("movies", "/media/films"), now)
+            .await
+            .unwrap_err();
+        let path = insert(&pool, &fields("Films", "/media/movies"), now)
+            .await
+            .unwrap_err();
+
+        let SaveError::Invalid(name) = write_error(name) else {
+            panic!("expected a field error");
+        };
+        let SaveError::Invalid(path) = write_error(path) else {
+            panic!("expected a field error");
+        };
+        assert!(name.contains(validate::NAME));
+        assert!(path.contains(validate::PATH));
     }
 
     #[tokio::test]
