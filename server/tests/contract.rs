@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use lux::http::{ApiError, Health};
-use lux::ids::LibraryId;
 use lux::libraries::{Library, LibraryFields};
 use lux::scans::{FileCounts, LibraryScan, LibraryScanStatus, Scan, ScanStatus, StartScan};
 use lux::timestamp::Timestamp;
