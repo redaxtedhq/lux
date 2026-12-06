@@ -7,13 +7,13 @@
 //! and an audit run, or two of either) can never overlap.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+use tokio::time::MissedTickBehavior;
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tokio_util::task::TaskTracker;
 
 use crate::audits::{self, AuditRun, AuditRunStatus};
@@ -34,12 +34,16 @@ struct Inner {
     context: Context,
     current: Mutex<Option<Running>>,
     tasks: TaskTracker,
-    /// Set once shutdown begins: no job starts after it.
-    stopping: AtomicBool,
+    /// Cancelled once shutdown begins: no job starts after it, and event
+    /// streams end.
+    stopping: CancellationToken,
 }
 
 /// Recorded as a job's error when its task panicked.
 const UNEXPECTED: &str = "it stopped unexpectedly; the server's log has the details";
+
+/// How often a running scan's live state is published.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The job in the slot.
 struct Running {
@@ -100,13 +104,20 @@ impl Jobs {
                 },
                 current: Mutex::new(None),
                 tasks: TaskTracker::new(),
-                stopping: AtomicBool::new(false),
+                stopping: CancellationToken::new(),
             }),
         }
     }
 
     pub fn events(&self) -> &EventBus {
         &self.inner.context.events
+    }
+
+    /// Resolves once shutdown begins. Long-lived responses (event streams)
+    /// end then, since the server waits for every response to finish before
+    /// it exits.
+    pub fn stopping(&self) -> WaitForCancellationFutureOwned {
+        self.inner.stopping.clone().cancelled_owned()
     }
 
     /// Records a scan of `target` and starts it in the background. Returns it
@@ -119,6 +130,7 @@ impl Jobs {
         let context = self.inner.context.clone();
         let db = context.db.clone();
         let recovery = context.clone();
+        let jobs = self.clone();
         self.launch(
             JobId::Scan(scan_id),
             async move {
@@ -128,7 +140,13 @@ impl Jobs {
             },
             move |plan| async move {
                 context.events.publish(Event::ScanStarted { scan_id });
-                run::run(context, plan, cancel, progress).await;
+                // The scan publishes its end last, and the ticks stop as soon
+                // as it has: none comes after it.
+                tokio::select! {
+                    biased;
+                    _ = run::run(context, plan, cancel, progress) => {}
+                    () = jobs.publish_progress(scan_id) => {}
+                }
             },
             async move {
                 run::record_end(&recovery.db, scan_id, ScanStatus::Failed, Some(UNEXPECTED)).await;
@@ -193,7 +211,7 @@ impl Jobs {
         // Read under the lock: [`Self::begin_shutdown`] sets it before taking
         // the lock, so either this sees it, or shutdown sees this job and
         // stops it.
-        if self.inner.stopping.load(Ordering::Relaxed) {
+        if self.inner.stopping.is_cancelled() {
             return Err(StartError::ShuttingDown);
         }
         match current.as_ref().map(|running| running.job) {
@@ -313,6 +331,34 @@ impl Jobs {
         Ok(Some(scan))
     }
 
+    /// Publishes scan `id`'s live state every [`PROGRESS_INTERVAL`] while
+    /// anyone listens. Runs until it's dropped, which happens once the scan
+    /// has published its end.
+    async fn publish_progress(&self, id: ScanId) {
+        let mut ticks = tokio::time::interval(PROGRESS_INTERVAL);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // The first tick is immediate, and the scan has only just started.
+        ticks.tick().await;
+
+        loop {
+            ticks.tick().await;
+            if self.events().listeners() == 0 {
+                continue;
+            }
+
+            match self.scan(id).await {
+                Ok(Some(scan)) if !scan.status.is_finished() => {
+                    self.events().publish(Event::ScanProgress {
+                        scan: Box::new(scan),
+                    });
+                }
+                Ok(_) => {}
+                // Listeners get the next tick, or the scan's end.
+                Err(error) => tracing::warn!(%error, "couldn't read the scan's progress"),
+            }
+        }
+    }
+
     /// The scan that's running, if there is one.
     pub async fn active_scan(&self) -> Result<Option<Scan>, sqlx::Error> {
         let Some(JobId::Scan(id)) = self.lock().as_ref().map(|running| running.job) else {
@@ -347,7 +393,7 @@ impl Jobs {
     /// Refuses new jobs and cancels the running one, without waiting. Called
     /// as soon as the process is asked to stop, while requests still drain.
     pub fn begin_shutdown(&self) {
-        self.inner.stopping.store(true, Ordering::Relaxed);
+        self.inner.stopping.cancel();
         if let Some(running) = &*self.lock() {
             if let Some(progress) = &running.progress {
                 progress.set_cancelling();
