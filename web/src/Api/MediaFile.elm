@@ -1,13 +1,26 @@
-module Api.MediaFile exposing (Id, idToString, idDecoder)
+module Api.MediaFile exposing
+    ( Id, idToString, idDecoder
+    , Summary, VideoSummary, AudioSummary, summaryDecoder
+    , MediaFile, Probe, VideoTrack, DolbyVision, AudioTrack, SubtitleTrack, Disposition, Finding, decoder
+    )
 
-{-| Media files: what a scan found under a library. Only their ids so far;
-the files themselves come with their own page.
+{-| Media files: what the scans found under the libraries, and what their
+probes say. Every derived value comes with its label (see `Api.Labeled`).
+
+The requests come with the pages that make them.
 
 @docs Id, idToString, idDecoder
+@docs Summary, VideoSummary, AudioSummary, summaryDecoder
+@docs MediaFile, Probe, VideoTrack, DolbyVision, AudioTrack, SubtitleTrack, Disposition, Finding, decoder
 
 -}
 
+import Api exposing (Labeled)
+import Api.Library as Library
+import Api.Severity as Severity exposing (Severity)
+import Iso8601
 import Json.Decode as Decode exposing (Decoder)
+import Time
 
 
 {-| Only ever from the server.
@@ -24,3 +37,332 @@ idToString (Id id) =
 idDecoder : Decoder Id
 idDecoder =
     Decode.map Id Decode.string
+
+
+{-| A file in a list.
+-}
+type alias Summary =
+    { id : Id
+    , libraryId : Library.Id
+    , libraryName : String
+
+    -- The file name, and the same without its extension.
+    , name : String
+    , displayName : String
+    , path : String
+    , sizeBytes : Int
+    , durationMs : Maybe Int
+
+    -- When it was last probed, whether or not that worked.
+    , probedAt : Time.Posix
+
+    -- Why its last probe failed.
+    , probeError : Maybe String
+
+    -- Its first video track.
+    , video : Maybe VideoSummary
+
+    -- Its first default audio track, or its first if none is default.
+    , audio : Maybe AudioSummary
+    }
+
+
+type alias VideoSummary =
+    { codec : Labeled
+    , width : Int
+    , height : Int
+    , resolution : Labeled
+    , hdr : Labeled
+    }
+
+
+type alias AudioSummary =
+    { format : Labeled
+    , immersive : Maybe Labeled
+    , layout : Labeled
+
+    -- The tag the file carries ("eng").
+    , language : Maybe String
+    }
+
+
+{-| One file, with everything its probe found.
+-}
+type alias MediaFile =
+    { summary : Summary
+    , modifiedAt : Time.Posix
+    , createdAt : Time.Posix
+    , updatedAt : Time.Posix
+
+    -- `Nothing` if its last probe failed.
+    , probe : Maybe Probe
+
+    -- The audits it breaks, as of the last completed run, in the audits'
+    -- order.
+    , findings : List Finding
+    }
+
+
+type alias Probe =
+    { ffprobeVersion : String
+    , parserVersion : Int
+    , tookMs : Int
+    , container : Labeled
+    , durationMs : Maybe Int
+    , bitRateBps : Maybe Int
+    , video : List VideoTrack
+    , audio : List AudioTrack
+    , subtitles : List SubtitleTrack
+    }
+
+
+type alias VideoTrack =
+    { index : Int
+    , codec : Labeled
+    , profile : Maybe String
+    , width : Int
+    , height : Int
+    , resolution : Labeled
+    , bitDepth : Maybe Int
+    , frameRate : Maybe Float
+    , bitRateBps : Maybe Int
+    , pixelFormat : Maybe String
+    , colorPrimaries : Maybe String
+    , colorSpace : Maybe String
+    , colorTransfer : Maybe String
+    , hdr : Labeled
+    , dolbyVision : Maybe DolbyVision
+    , language : Maybe String
+    , title : Maybe String
+    , disposition : Disposition
+    }
+
+
+type alias DolbyVision =
+    { profile : Int
+    , level : Int
+    , compatibilityId : Maybe Int
+    , hasRpu : Maybe Bool
+    , hasEnhancementLayer : Maybe Bool
+    , hasBaseLayer : Maybe Bool
+    }
+
+
+type alias AudioTrack =
+    { index : Int
+
+    -- ffprobe's codec name; `format` is what's derived from it.
+    , codec : String
+    , profile : Maybe String
+    , format : Labeled
+    , immersive : Maybe Labeled
+    , isLossless : Bool
+    , channels : Maybe Int
+
+    -- ffprobe's layout name ("5.1(side)"); `layout` is what's derived.
+    , channelLayout : Maybe String
+    , layout : Labeled
+    , sampleRateHz : Maybe Int
+    , bitRateBps : Maybe Int
+    , language : Maybe String
+    , title : Maybe String
+    , disposition : Disposition
+    }
+
+
+type alias SubtitleTrack =
+    { index : Int
+    , codec : Labeled
+    , language : Maybe String
+    , title : Maybe String
+    , disposition : Disposition
+    }
+
+
+{-| Flags the muxer set on a track.
+-}
+type alias Disposition =
+    { default : Bool
+    , forced : Bool
+    , hearingImpaired : Bool
+    , visualImpaired : Bool
+    , captions : Bool
+    , dub : Bool
+    , original : Bool
+    }
+
+
+{-| An audit the file breaks.
+-}
+type alias Finding =
+    { slug : String
+    , name : String
+    , severity : Severity
+    }
+
+
+
+-- DECODERS
+
+
+summaryDecoder : Decoder Summary
+summaryDecoder =
+    Decode.succeed Summary
+        |> Api.with "id" idDecoder
+        |> Api.with "libraryId" Library.idDecoder
+        |> Api.with "libraryName" Decode.string
+        |> Api.with "name" Decode.string
+        |> Api.with "displayName" Decode.string
+        |> Api.with "path" Decode.string
+        |> Api.with "sizeBytes" Decode.int
+        |> Api.with "durationMs" (Decode.nullable Decode.int)
+        |> Api.with "probedAt" Iso8601.decoder
+        |> Api.with "probeError" (Decode.nullable Decode.string)
+        |> Api.with "video" (Decode.nullable videoSummaryDecoder)
+        |> Api.with "audio" (Decode.nullable audioSummaryDecoder)
+
+
+videoSummaryDecoder : Decoder VideoSummary
+videoSummaryDecoder =
+    Decode.map5 VideoSummary
+        (Api.labeled "codec" "codecLabel")
+        (Decode.field "width" Decode.int)
+        (Decode.field "height" Decode.int)
+        (Api.labeled "resolution" "resolutionLabel")
+        (Api.labeled "hdrFormat" "hdrLabel")
+
+
+audioSummaryDecoder : Decoder AudioSummary
+audioSummaryDecoder =
+    Decode.map4 AudioSummary
+        (Api.labeled "format" "formatLabel")
+        immersiveDecoder
+        (Api.labeled "layout" "layoutLabel")
+        (Decode.field "language" (Decode.nullable Decode.string))
+
+
+decoder : Decoder MediaFile
+decoder =
+    Decode.map6 MediaFile
+        summaryDecoder
+        (Decode.field "modifiedAt" Iso8601.decoder)
+        (Decode.field "createdAt" Iso8601.decoder)
+        (Decode.field "updatedAt" Iso8601.decoder)
+        (Decode.field "probe" (Decode.nullable probeDecoder))
+        (Decode.field "findings" (Decode.list findingDecoder))
+
+
+probeDecoder : Decoder Probe
+probeDecoder =
+    Decode.succeed Probe
+        |> Api.with "ffprobeVersion" Decode.string
+        |> Api.with "parserVersion" Decode.int
+        |> Api.with "tookMs" Decode.int
+        |> andLabeled "container" "containerLabel"
+        |> Api.with "durationMs" (Decode.nullable Decode.int)
+        |> Api.with "bitRateBps" (Decode.nullable Decode.int)
+        |> Api.with "video" (Decode.list videoTrackDecoder)
+        |> Api.with "audio" (Decode.list audioTrackDecoder)
+        |> Api.with "subtitles" (Decode.list subtitleTrackDecoder)
+
+
+videoTrackDecoder : Decoder VideoTrack
+videoTrackDecoder =
+    Decode.succeed VideoTrack
+        |> Api.with "index" Decode.int
+        |> andLabeled "codec" "codecLabel"
+        |> Api.with "profile" (Decode.nullable Decode.string)
+        |> Api.with "width" Decode.int
+        |> Api.with "height" Decode.int
+        |> andLabeled "resolution" "resolutionLabel"
+        |> Api.with "bitDepth" (Decode.nullable Decode.int)
+        |> Api.with "frameRate" (Decode.nullable Decode.float)
+        |> Api.with "bitRateBps" (Decode.nullable Decode.int)
+        |> Api.with "pixelFormat" (Decode.nullable Decode.string)
+        |> Api.with "colorPrimaries" (Decode.nullable Decode.string)
+        |> Api.with "colorSpace" (Decode.nullable Decode.string)
+        |> Api.with "colorTransfer" (Decode.nullable Decode.string)
+        |> andLabeled "hdrFormat" "hdrLabel"
+        |> Api.with "dolbyVision" (Decode.nullable dolbyVisionDecoder)
+        |> Api.with "language" (Decode.nullable Decode.string)
+        |> Api.with "title" (Decode.nullable Decode.string)
+        |> Api.with "disposition" dispositionDecoder
+
+
+dolbyVisionDecoder : Decoder DolbyVision
+dolbyVisionDecoder =
+    Decode.map6 DolbyVision
+        (Decode.field "profile" Decode.int)
+        (Decode.field "level" Decode.int)
+        (Decode.field "compatibilityId" (Decode.nullable Decode.int))
+        (Decode.field "hasRpu" (Decode.nullable Decode.bool))
+        (Decode.field "hasEnhancementLayer" (Decode.nullable Decode.bool))
+        (Decode.field "hasBaseLayer" (Decode.nullable Decode.bool))
+
+
+audioTrackDecoder : Decoder AudioTrack
+audioTrackDecoder =
+    Decode.succeed AudioTrack
+        |> Api.with "index" Decode.int
+        |> Api.with "codec" Decode.string
+        |> Api.with "profile" (Decode.nullable Decode.string)
+        |> andLabeled "format" "formatLabel"
+        |> andMap immersiveDecoder
+        |> Api.with "isLossless" Decode.bool
+        |> Api.with "channels" (Decode.nullable Decode.int)
+        |> Api.with "channelLayout" (Decode.nullable Decode.string)
+        |> andLabeled "layout" "layoutLabel"
+        |> Api.with "sampleRateHz" (Decode.nullable Decode.int)
+        |> Api.with "bitRateBps" (Decode.nullable Decode.int)
+        |> Api.with "language" (Decode.nullable Decode.string)
+        |> Api.with "title" (Decode.nullable Decode.string)
+        |> Api.with "disposition" dispositionDecoder
+
+
+subtitleTrackDecoder : Decoder SubtitleTrack
+subtitleTrackDecoder =
+    Decode.map5 SubtitleTrack
+        (Decode.field "index" Decode.int)
+        (Api.labeled "codec" "codecLabel")
+        (Decode.field "language" (Decode.nullable Decode.string))
+        (Decode.field "title" (Decode.nullable Decode.string))
+        (Decode.field "disposition" dispositionDecoder)
+
+
+dispositionDecoder : Decoder Disposition
+dispositionDecoder =
+    Decode.map7 Disposition
+        (Decode.field "default" Decode.bool)
+        (Decode.field "forced" Decode.bool)
+        (Decode.field "hearingImpaired" Decode.bool)
+        (Decode.field "visualImpaired" Decode.bool)
+        (Decode.field "captions" Decode.bool)
+        (Decode.field "dub" Decode.bool)
+        (Decode.field "original" Decode.bool)
+
+
+findingDecoder : Decoder Finding
+findingDecoder =
+    Decode.map3 Finding
+        (Decode.field "slug" Decode.string)
+        (Decode.field "name" Decode.string)
+        (Decode.field "severity" Severity.decoder)
+
+
+{-| `immersive` and its label, both null when the track has none.
+-}
+immersiveDecoder : Decoder (Maybe Labeled)
+immersiveDecoder =
+    Decode.map2 (Maybe.map2 Labeled)
+        (Decode.field "immersive" (Decode.nullable Decode.string))
+        (Decode.field "immersiveLabel" (Decode.nullable Decode.string))
+
+
+andLabeled : String -> String -> Decoder (Labeled -> b) -> Decoder b
+andLabeled name labelName =
+    andMap (Api.labeled name labelName)
+
+
+andMap : Decoder a -> Decoder (a -> b) -> Decoder b
+andMap =
+    Decode.map2 (|>)

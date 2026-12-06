@@ -4,6 +4,7 @@ module Ui.Scan exposing (panel)
 library's part has got, and what it did.
 -}
 
+import Api.Preferences exposing (Preferences)
 import Api.Scan as Scan exposing (LibraryScan, Scan)
 import Format
 import Html exposing (Html, div, li, p, span, text, ul)
@@ -15,7 +16,7 @@ import Ui.Button as Button
 {-| `onCancel` while it runs, `onDismiss` once it has finished.
 `isCancelling` is a request to cancel it on its way.
 -}
-panel : { onCancel : msg, onDismiss : msg, isCancelling : Bool } -> Scan -> Html msg
+panel : { onCancel : msg, onDismiss : msg, isCancelling : Bool, preferences : Preferences } -> Scan -> Html msg
 panel config scan =
     div [ class "rounded-lg bg-white px-6 py-5 shadow-xs ring-1 ring-gray-900/5" ]
         [ div [ class "flex items-start justify-between gap-x-6" ]
@@ -42,7 +43,7 @@ panel config scan =
                 Button.view Button.Secondary [ onClick config.onDismiss ] "Dismiss"
             ]
         , ul [ attribute "role" "list", class "mt-4 divide-y divide-gray-100" ]
-            (List.map viewLibrary scan.libraries)
+            (List.map (viewLibrary config.preferences) scan.libraries)
         ]
 
 
@@ -71,12 +72,12 @@ title scan =
             "Scan failed"
 
 
-viewLibrary : LibraryScan -> Html msg
-viewLibrary library =
+viewLibrary : Preferences -> LibraryScan -> Html msg
+viewLibrary preferences library =
     li [ class "flex flex-col gap-y-2 py-3" ]
         [ div [ class "flex items-baseline justify-between gap-x-4 text-sm" ]
             [ span [ class "font-medium text-gray-900" ] [ text library.libraryName ]
-            , span [ class "text-right text-gray-500" ] [ text (progress library) ]
+            , span [ class "text-right text-gray-500" ] [ text (progress preferences library) ]
             ]
         , case ( library.status, library.files.toProbe ) of
             ( Scan.LibraryRunning, Just toProbe ) ->
@@ -93,8 +94,8 @@ viewLibrary library =
         ]
 
 
-progress : LibraryScan -> String
-progress library =
+progress : Preferences -> LibraryScan -> String
+progress preferences library =
     let
         files =
             library.files
@@ -106,43 +107,43 @@ progress library =
         Scan.LibraryRunning ->
             case files.toProbe of
                 Nothing ->
-                    "Looking for files… " ++ found files
+                    "Looking for files… " ++ found preferences files
 
                 Just toProbe ->
-                    "Probing " ++ Format.count (files.probed + files.failed) ++ " of " ++ Format.count toProbe ++ " · " ++ found files
+                    "Probing " ++ Format.count preferences (files.probed + files.failed) ++ " of " ++ Format.count preferences toProbe ++ " · " ++ found preferences files
 
         Scan.LibraryCompleted ->
-            summary files
+            summary preferences files
 
         Scan.LibraryCancelled ->
-            "Cancelled · " ++ summary files
+            "Cancelled · " ++ summary preferences files
 
         Scan.LibraryFailed ->
-            "Failed · " ++ summary files
+            "Failed · " ++ summary preferences files
 
 
-found : Scan.Files -> String
-found files =
-    Format.count files.found ++ " found"
+found : Preferences -> Scan.Files -> String
+found preferences files =
+    Format.count preferences files.found ++ " found"
 
 
 {-| What happened to the files, leaving out what didn't happen.
 -}
-summary : Scan.Files -> String
-summary files =
-    [ Just (found files)
-    , counted files.probed "probed"
-    , counted files.failed "failed to probe"
-    , counted files.removed "removed"
+summary : Preferences -> Scan.Files -> String
+summary preferences files =
+    [ Just (found preferences files)
+    , counted preferences files.probed "probed"
+    , counted preferences files.failed "failed to probe"
+    , counted preferences files.removed "removed"
     ]
         |> List.filterMap identity
         |> String.join " · "
 
 
-counted : Int -> String -> Maybe String
-counted n label =
+counted : Preferences -> Int -> String -> Maybe String
+counted preferences n label =
     if n > 0 then
-        Just (Format.count n ++ " " ++ label)
+        Just (Format.count preferences n ++ " " ++ label)
 
     else
         Nothing

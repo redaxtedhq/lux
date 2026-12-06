@@ -1,0 +1,6 @@
+{
+  "dateFormat": "month_day_year",
+  "numberFormat": "comma_period",
+  "timeFormat": "twenty_four_hour",
+  "timeZone": null
+}

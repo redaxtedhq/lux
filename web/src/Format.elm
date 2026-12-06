@@ -1,90 +1,77 @@
 module Format exposing (count, date, dateTime)
 
-{-| Values formatted for display, in the browser's time zone.
+{-| Values formatted for display, the way the user's preferences say.
 
-Fixed formats for now; the user's preferences replace them later.
+Times are formatted by the browser, by the `<lux-time>` element in
+`main.js`: it knows each time zone's rules, so a summer date shows summer
+time even in winter, which a fixed offset from Elm's `Time.here` can't.
 
 -}
 
-import Time exposing (Month(..))
+import Api.Preferences as Preferences exposing (Preferences)
+import Html exposing (Html)
+import Html.Attributes exposing (attribute)
+import Iso8601
+import Time
 
 
-{-| "Dec 6, 2026"
+{-| "Dec 6, 2026", "6 Dec 2026" or "2026-12-06".
 -}
-date : Time.Zone -> Time.Posix -> String
-date zone time =
-    monthName (Time.toMonth zone time)
-        ++ " "
-        ++ String.fromInt (Time.toDay zone time)
-        ++ ", "
-        ++ String.fromInt (Time.toYear zone time)
+date : Preferences -> Time.Posix -> Html msg
+date =
+    time "date"
 
 
-{-| "Dec 6, 2026, 14:05"
+{-| "Dec 6, 2026, 14:05", "6 Dec 2026, 2:05 PM", "2026-12-06 14:05", …
 -}
-dateTime : Time.Zone -> Time.Posix -> String
-dateTime zone time =
-    date zone time
-        ++ ", "
-        ++ twoDigits (Time.toHour zone time)
-        ++ ":"
-        ++ twoDigits (Time.toMinute zone time)
+dateTime : Preferences -> Time.Posix -> Html msg
+dateTime =
+    time "date-time"
 
 
-{-| "1,204"
+time : String -> Preferences -> Time.Posix -> Html msg
+time format preferences posix =
+    Html.node "lux-time"
+        (attribute "datetime" (Iso8601.fromTime posix)
+            :: attribute "format" format
+            :: attribute "date-format" (Preferences.dateFormatToString preferences.dateFormat)
+            :: attribute "time-format" (Preferences.timeFormatToString preferences.timeFormat)
+            :: (case preferences.timeZone of
+                    Just zone ->
+                        [ attribute "time-zone" zone ]
+
+                    Nothing ->
+                        []
+               )
+        )
+        []
+
+
+{-| "1,204", "1.204" or "1 204" (with a no-break space).
 -}
-count : Int -> String
-count n =
+count : Preferences -> Int -> String
+count preferences n =
+    let
+        separator =
+            case preferences.numberFormat of
+                Preferences.CommaPeriod ->
+                    ","
+
+                Preferences.PeriodComma ->
+                    "."
+
+                Preferences.SpaceComma ->
+                    "\u{00A0}"
+
+        group m =
+            if m < 1000 then
+                String.fromInt m
+
+            else
+                group (m // 1000) ++ separator ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 m))
+    in
     if n < 0 then
-        "-" ++ count (negate n)
-
-    else if n < 1000 then
-        String.fromInt n
+        "-" ++ group (negate n)
 
     else
-        count (n // 1000) ++ "," ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 n))
-
-
-twoDigits : Int -> String
-twoDigits =
-    String.fromInt >> String.padLeft 2 '0'
-
-
-monthName : Month -> String
-monthName month =
-    case month of
-        Jan ->
-            "Jan"
-
-        Feb ->
-            "Feb"
-
-        Mar ->
-            "Mar"
-
-        Apr ->
-            "Apr"
-
-        May ->
-            "May"
-
-        Jun ->
-            "Jun"
-
-        Jul ->
-            "Jul"
-
-        Aug ->
-            "Aug"
-
-        Sep ->
-            "Sep"
-
-        Oct ->
-            "Oct"
-
-        Nov ->
-            "Nov"
-
-        Dec ->
-            "Dec"
+        group n

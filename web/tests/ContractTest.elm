@@ -7,10 +7,14 @@ it accepts, checked against the fixtures the server's tests render (see
 
 import Api
 import Api.Audit as Audit
+import Api.Dashboard as Dashboard
 import Api.Event as Event exposing (Event)
+import Api.History as History
 import Api.Library as Library
 import Api.MediaFile as MediaFile
+import Api.Preferences as Preferences
 import Api.Scan as Scan
+import Api.Severity as Severity
 import ContractFixtures
 import Dict
 import Expect
@@ -174,12 +178,13 @@ suite =
                                         , error = Nothing
                                         , startedAt = 1765012500000
                                         , finishedAt = Just 1765012501234
+                                        , findingCount = Just 28
                                         }
                                 , isOutdated = True
                                 , audits =
-                                    [ ( "audio-7-1-without-eac3", Audit.Error, Just 0 )
-                                    , ( "dts-hd-ma-without-eac3", Audit.Error, Just 0 )
-                                    , ( "dts-x-without-eac3", Audit.Error, Just 1 )
+                                    [ ( "audio-7-1-without-eac3", Severity.Error, Just 0 )
+                                    , ( "dts-hd-ma-without-eac3", Severity.Error, Just 0 )
+                                    , ( "dts-x-without-eac3", Severity.Error, Just 1 )
                                     ]
                                 , count = 11
                                 }
@@ -191,7 +196,7 @@ suite =
                             (\overview ->
                                 ( overview.lastRun == Nothing
                                 , List.map .findingCount overview.audits |> List.all ((==) Nothing)
-                                , List.map .severity overview.audits |> List.member Audit.Info
+                                , List.map .severity overview.audits |> List.member Severity.Info
                                 )
                             )
                         |> Expect.equal (Ok ( True, True, True ))
@@ -241,6 +246,7 @@ suite =
                                 , error = Nothing
                                 , startedAt = 1765012600000
                                 , finishedAt = Nothing
+                                , findingCount = Nothing
                                 }
                             )
             , test "a failed run" <|
@@ -253,6 +259,149 @@ suite =
                     decode (Decode.nullable Audit.runDecoder) ContractFixtures.noActiveAuditRun
                         |> Expect.equal (Ok Nothing)
             ]
+        , describe "preferences"
+            [ test "the defaults" <|
+                \_ ->
+                    decode Preferences.decoder ContractFixtures.preferences
+                        |> Expect.equal (Ok Preferences.defaults)
+            , test "chosen ones round-trip" <|
+                \_ ->
+                    let
+                        chosen =
+                            { dateFormat = Preferences.DayMonthYear
+                            , timeFormat = Preferences.TwelveHour
+                            , numberFormat = Preferences.SpaceComma
+                            , timeZone = Just "Europe/Berlin"
+                            }
+                    in
+                    ( decode Preferences.decoder ContractFixtures.preferencesChosen
+                    , decode Decode.value ContractFixtures.preferencesChosen |> Result.map canonical
+                    )
+                        |> Expect.equal ( Ok chosen, Ok (canonical (Preferences.encode chosen)) )
+            , test "the defaults encode as the server's" <|
+                \_ ->
+                    decode Decode.value ContractFixtures.preferences
+                        |> Result.map canonical
+                        |> Expect.equal (Ok (canonical (Preferences.encode Preferences.defaults)))
+            ]
+        , describe "media files"
+            [ test "a page of them" <|
+                \_ ->
+                    decode (Api.pageDecoder MediaFile.summaryDecoder) ContractFixtures.mediaFiles
+                        |> Result.map
+                            (\page ->
+                                ( page.total
+                                , List.map
+                                    (\file ->
+                                        ( ( MediaFile.idToString file.id, file.displayName, file.sizeBytes )
+                                        , ( Maybe.map (.resolution >> .label) file.video, Maybe.map (.hdr >> .label) file.video )
+                                        , ( Maybe.map (.format >> .label) file.audio
+                                          , Maybe.andThen (.immersive >> Maybe.map .label) file.audio
+                                          , file.probeError /= Nothing
+                                          )
+                                        )
+                                    )
+                                    page.results
+                                )
+                            )
+                        |> Expect.equal
+                            (Ok
+                                ( 1342
+                                , [ ( ( "01938f2d-0000-7000-8000-000000000002", "Dune (2021)", 61234567890 )
+                                    , ( Just "2160p", Just "Dolby Vision" )
+                                    , ( Just "TrueHD", Just "Dolby Atmos", False )
+                                    )
+                                  , ( ( "01938f2d-0000-7000-8000-000000000003", "Half downloaded", 1048576 )
+                                    , ( Nothing, Nothing )
+                                    , ( Nothing, Nothing, True )
+                                    )
+                                  ]
+                                )
+                            )
+            , test "one file" <|
+                \_ ->
+                    decode MediaFile.decoder ContractFixtures.mediaFile
+                        |> Result.map
+                            (\file ->
+                                ( ( file.summary.name, Time.posixToMillis file.modifiedAt )
+                                , Maybe.map
+                                    (\probe ->
+                                        ( probe.container.label
+                                        , List.map (\track -> ( track.codec.label, Maybe.map .profile track.dolbyVision )) probe.video
+                                        , ( List.map (\track -> ( track.index, track.format.value, track.disposition.default )) probe.audio
+                                          , List.map (\track -> ( track.codec.label, track.disposition.hearingImpaired )) probe.subtitles
+                                          )
+                                        )
+                                    )
+                                    file.probe
+                                , List.map (\finding -> ( finding.slug, finding.severity )) file.findings
+                                )
+                            )
+                        |> Expect.equal
+                            (Ok
+                                ( ( "Dune (2021).mkv", 1700000000000 )
+                                , Just
+                                    ( "MKV"
+                                    , [ ( "HEVC", Just 8 ) ]
+                                    , ( [ ( 1, "true_hd", True ), ( 2, "eac3", False ) ]
+                                      , [ ( "PGS", True ) ]
+                                      )
+                                    )
+                                , [ ( "low-2160p-bitrate", Severity.Error ) ]
+                                )
+                            )
+            , test "a file that couldn't be probed" <|
+                \_ ->
+                    decode MediaFile.decoder ContractFixtures.mediaFileNotProbed
+                        |> Result.map (\file -> ( file.probe == Nothing, file.findings, file.summary.probeError ))
+                        |> Expect.equal (Ok ( True, [], Just "ffprobe couldn't read it: Invalid data found when processing input" ))
+            ]
+        , test "history" <|
+            \_ ->
+                decode (Api.pageDecoder History.entryDecoder) ContractFixtures.history
+                    |> Result.map
+                        (\page ->
+                            List.map
+                                (\entry ->
+                                    case entry of
+                                        History.Scan scan ->
+                                            "scan " ++ Scan.idToString scan.id
+
+                                        History.AuditRun run ->
+                                            "audit run " ++ Audit.runIdToString run.id
+                                )
+                                page.results
+                        )
+                    |> Expect.equal
+                        (Ok
+                            [ "audit run 01938f2c-0000-7000-8000-000000000003"
+                            , "scan 01938f2b-0000-7000-8000-000000000002"
+                            , "scan 01938f2b-0000-7000-8000-000000000001"
+                            ]
+                        )
+        , test "dashboard" <|
+            \_ ->
+                decode Dashboard.decoder ContractFixtures.dashboard
+                    |> Result.map
+                        (\dashboard ->
+                            ( ( dashboard.totals.files, dashboard.totals.probeFailures )
+                            , List.map (\library -> ( library.name, library.totals.files, Maybe.map .status library.lastScan )) dashboard.libraries
+                            , ( List.map .label dashboard.video.resolutions
+                              , List.map (\count -> ( count.key, count.files )) dashboard.audio.immersive
+                              , ( Maybe.map .findingCount dashboard.audits.lastRun, dashboard.audits.files, List.length dashboard.recentlyProbed )
+                              )
+                            )
+                        )
+                    |> Expect.equal
+                        (Ok
+                            ( ( 1342, 1 )
+                            , [ ( "Movies", 812, Just Scan.LibraryCompleted ), ( "TV shows", 530, Just Scan.LibraryFailed ) ]
+                            , ( [ "1080p", "2160p", "SD" ]
+                              , [ ( "dolby_atmos", 301 ), ( "dts_x", 12 ) ]
+                              , ( Just (Just 28), Just { error = 3, warning = 17, info = 6 }, 2 )
+                              )
+                            )
+                        )
         , describe "events"
             (List.map
                 (\( name, json, expected ) ->
@@ -304,6 +453,11 @@ suite =
                     decode Api.problemDecoder ContractFixtures.errorAuditNotFound
                         |> Result.map .code
                         |> Expect.equal (Ok "audit_not_found")
+            , test "other codes" <|
+                \_ ->
+                    [ ContractFixtures.errorMediaFileNotFound, ContractFixtures.errorProbeNotFound, ContractFixtures.errorBackupRunning ]
+                        |> List.map (decode Api.problemDecoder >> Result.map .code)
+                        |> Expect.equal [ Ok "media_file_not_found", Ok "probe_not_found", Ok "backup_running" ]
             ]
         ]
 
@@ -365,6 +519,7 @@ summarizeRun :
         , error : Maybe String
         , startedAt : Int
         , finishedAt : Maybe Int
+        , findingCount : Maybe Int
         }
 summarizeRun run =
     { id = Audit.runIdToString run.id
@@ -372,6 +527,7 @@ summarizeRun run =
     , error = run.error
     , startedAt = Time.posixToMillis run.startedAt
     , finishedAt = Maybe.map Time.posixToMillis run.finishedAt
+    , findingCount = run.findingCount
     }
 
 

@@ -1,0 +1,5 @@
+{
+  "code": "probe_not_found",
+  "fields": null,
+  "message": "the file couldn't be probed, so there's no report"
+}

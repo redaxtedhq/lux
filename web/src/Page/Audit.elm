@@ -10,6 +10,7 @@ again.
 import Api
 import Api.Audit as Audit exposing (Audit, Finding)
 import Api.Event as Event
+import Api.Preferences exposing (Preferences)
 import EventStream
 import Format
 import Html exposing (Html, a, div, li, nav, p, span, text, ul)
@@ -140,8 +141,8 @@ update msg model =
 
 {-| The page's title, for the browser's tab.
 -}
-view : Model -> ( String, Html Msg )
-view model =
+view : Preferences -> Model -> ( String, Html Msg )
+view preferences model =
     case model.audit of
         Loading ->
             ( "Audit", div [] [ backLink, p [ class "mt-6 text-sm text-gray-500" ] [ text "Loading the audit…" ] ] )
@@ -169,9 +170,9 @@ view model =
                     [ Ui.Page.header { title = audit.name, description = Just audit.description, actions = [] } ]
                 , div [ class "mt-4 flex items-center gap-x-3 text-sm text-gray-500" ]
                     [ Ui.Audit.severity audit.severity
-                    , span [] [ text (Ui.Audit.findingCount (findingCount model audit)) ]
+                    , span [] [ text (Ui.Audit.findingCount preferences (findingCount model audit)) ]
                     ]
-                , div [ class "mt-8" ] [ viewFindings model audit ]
+                , div [ class "mt-8" ] [ viewFindings preferences model audit ]
                 ]
             )
 
@@ -204,8 +205,8 @@ findingCount model audit =
             audit.findingCount
 
 
-viewFindings : Model -> Audit -> Html Msg
-viewFindings model audit =
+viewFindings : Preferences -> Model -> Audit -> Html Msg
+viewFindings preferences model audit =
     case ( findingCount model audit, model.findings ) of
         ( Nothing, _ ) ->
             empty "The audits haven't run yet. Run them from the Audits page to check your files."
@@ -225,7 +226,7 @@ viewFindings model audit =
                 -- Past the end: the list shrank, or the URL was typed.
                 div []
                     [ empty "There are no files on this page."
-                    , pagination model.slug page
+                    , pagination preferences model.slug page
                     ]
 
             else
@@ -235,7 +236,7 @@ viewFindings model audit =
                         , class "divide-y divide-gray-100 rounded-lg bg-white px-6 shadow-xs ring-1 ring-gray-900/5"
                         ]
                         (List.map viewFinding page.results)
-                    , pagination model.slug page
+                    , pagination preferences model.slug page
                     ]
 
 
@@ -258,8 +259,8 @@ viewFinding finding =
 
 {-| "Showing 51–100 of 123", with links to the pages either side.
 -}
-pagination : String -> Api.Page a -> Html msg
-pagination slug page =
+pagination : Preferences -> String -> Api.Page a -> Html msg
+pagination preferences slug page =
     let
         first =
             (page.page - 1) * page.pageSize + 1
@@ -280,10 +281,10 @@ pagination slug page =
         [ p [ class "text-sm text-gray-700" ]
             [ text
                 (if first > last then
-                    Ui.Audit.findingCount (Just page.total) ++ " in all"
+                    Ui.Audit.findingCount preferences (Just page.total) ++ " in all"
 
                  else
-                    "Showing " ++ Format.count first ++ "–" ++ Format.count last ++ " of " ++ Format.count page.total
+                    "Showing " ++ Format.count preferences first ++ "–" ++ Format.count preferences last ++ " of " ++ Format.count preferences page.total
                 )
             ]
         , div [ class "flex gap-x-3" ]

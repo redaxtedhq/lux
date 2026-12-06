@@ -1,7 +1,7 @@
 module Api.Scan exposing
     ( Scan, Id, idToString, idDecoder, Status(..), isRunning
     , LibraryScan, LibraryStatus(..), Files
-    , decoder, encodeStart
+    , decoder, libraryStatusDecoder, encodeStart
     , start, active, get, cancel
     )
 
@@ -11,7 +11,7 @@ it has got, and its progress comes over the event stream (`Api.Event`).
 
 @docs Scan, Id, idToString, idDecoder, Status, isRunning
 @docs LibraryScan, LibraryStatus, Files
-@docs decoder, encodeStart
+@docs decoder, libraryStatusDecoder, encodeStart
 @docs start, active, get, cancel
 
 -}

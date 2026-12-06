@@ -1,0 +1,6 @@
+{
+  "dateFormat": "day_month_year",
+  "numberFormat": "space_comma",
+  "timeFormat": "twelve_hour",
+  "timeZone": "Europe/Berlin"
+}

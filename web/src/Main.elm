@@ -1,23 +1,27 @@
 module Main exposing (main)
 
 import Api
+import Api.Preferences as Preferences exposing (Preferences)
 import Browser
 import Browser.Navigation as Navigation
 import EventStream
 import Html exposing (Html, p, text)
 import Html.Attributes exposing (class)
+import Json.Decode as Decode exposing (Decoder)
 import Page.Audit
 import Page.Audits
 import Page.Libraries
+import Page.Settings
 import Route exposing (Route)
-import Task
-import Time
 import Ui.Page
 import Ui.Shell
 import Url exposing (Url)
 
 
-main : Program () Model Msg
+{-| From `main.js`: `{ timeZones, browserTimeZone }`, the time zones the
+browser knows and the one it's in.
+-}
+main : Program Decode.Value Model Msg
 main =
     Browser.application
         { init = init
@@ -39,9 +43,10 @@ type alias Model =
     , page : Page
     , build : Maybe Api.Build
 
-    -- Times are shown in the browser's zone. UTC until it's known, which is
-    -- before anything has loaded.
-    , zone : Time.Zone
+    -- How dates, times and numbers are shown. The defaults until the
+    -- server's have loaded, which is before anything else has.
+    , preferences : Preferences
+    , zones : Page.Settings.Zones
 
     -- Counts the pages entered. A page's messages carry the visit they
     -- belong to, and those of an earlier visit are dropped: a response that
@@ -66,36 +71,49 @@ type Page
     = Libraries Page.Libraries.Model
     | Audits Page.Audits.Model
     | Audit Page.Audit.Model
+    | Settings Page.Settings.Model
     | Static
 
 
-init : () -> Url -> Navigation.Key -> ( Model, Cmd Msg )
-init () url key =
+init : Decode.Value -> Url -> Navigation.Key -> ( Model, Cmd Msg )
+init flags url key =
     let
         route =
             Route.fromUrl url
 
+        zones =
+            Decode.decodeValue zonesDecoder flags
+                |> Result.withDefault { available = [ "UTC" ], browser = "UTC" }
+
         ( page, pageCmd ) =
-            initPage 0 route
+            initPage zones 0 route
     in
     ( { key = key
       , route = route
       , page = page
       , build = Nothing
-      , zone = Time.utc
+      , preferences = Preferences.defaults
+      , zones = zones
       , visits = 0
       , stream = Connecting
       }
     , Cmd.batch
         [ pageCmd
         , Api.getBuild GotBuild
-        , Task.perform GotZone Time.here
+        , Preferences.get GotPreferences
         ]
     )
 
 
-initPage : Int -> Maybe Route -> ( Page, Cmd Msg )
-initPage visit route =
+zonesDecoder : Decoder Page.Settings.Zones
+zonesDecoder =
+    Decode.map2 Page.Settings.Zones
+        (Decode.field "timeZones" (Decode.list Decode.string))
+        (Decode.field "browserTimeZone" Decode.string)
+
+
+initPage : Page.Settings.Zones -> Int -> Maybe Route -> ( Page, Cmd Msg )
+initPage zones visit route =
     case route of
         Just Route.Libraries ->
             Page.Libraries.init |> wrap Libraries (LibrariesMsg visit)
@@ -105,6 +123,9 @@ initPage visit route =
 
         Just (Route.Audit audit) ->
             Page.Audit.init audit |> wrap Audit (AuditMsg visit)
+
+        Just Route.Settings ->
+            Page.Settings.init zones |> wrap Settings (SettingsMsg visit)
 
         _ ->
             ( Static, Cmd.none )
@@ -123,12 +144,13 @@ type Msg
     = LinkClicked Browser.UrlRequest
     | UrlChanged Url
     | GotBuild (Result Api.Error Api.Build)
-    | GotZone Time.Zone
+    | GotPreferences (Result Api.Error Preferences)
     | StreamUpdated EventStream.Message
       -- With the visit they belong to.
     | LibrariesMsg Int Page.Libraries.Msg
     | AuditsMsg Int Page.Audits.Msg
     | AuditMsg Int Page.Audit.Msg
+    | SettingsMsg Int Page.Settings.Msg
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -169,8 +191,9 @@ update msg model =
             -- nothing to show.
             ( { model | build = Result.toMaybe result }, Cmd.none )
 
-        ( GotZone zone, _ ) ->
-            ( { model | zone = zone }, Cmd.none )
+        ( GotPreferences result, _ ) ->
+            -- Without them, the defaults stand; the Settings page says why.
+            ( { model | preferences = Result.withDefault model.preferences result }, Cmd.none )
 
         ( StreamUpdated EventStream.Opened, _ ) ->
             ( { model | stream = Open }, Cmd.none )
@@ -199,6 +222,15 @@ update msg model =
                     |> wrap Audit (AuditMsg visit)
                 )
 
+        ( SettingsMsg visit pageMsg, Settings pageModel ) ->
+            let
+                ( page, cmd, saved ) =
+                    Page.Settings.update pageMsg pageModel
+            in
+            ifCurrent visit
+                { model | preferences = Maybe.withDefault model.preferences saved }
+                ( Settings page, Cmd.map (SettingsMsg visit) cmd )
+
         ( LibrariesMsg _ _, _ ) ->
             -- A response for a page that has since been left.
             ( model, Cmd.none )
@@ -207,6 +239,9 @@ update msg model =
             ( model, Cmd.none )
 
         ( AuditMsg _ _, _ ) ->
+            ( model, Cmd.none )
+
+        ( SettingsMsg _ _, _ ) ->
             ( model, Cmd.none )
 
 
@@ -228,7 +263,7 @@ enter route model =
             model.visits + 1
 
         ( page, cmd ) =
-            initPage visit route
+            initPage model.zones visit route
     in
     ( { model | route = route, page = page, visits = visit }, cmd )
 
@@ -246,6 +281,9 @@ subscriptions model =
 
             Audit _ ->
                 Sub.map (AuditMsg model.visits) Page.Audit.subscriptions
+
+            Settings _ ->
+                Sub.none
 
             Static ->
                 Sub.none
@@ -278,23 +316,23 @@ viewPage : Model -> ( String, List (Html Msg) )
 viewPage model =
     case ( model.route, model.page ) of
         ( Just Route.Libraries, Libraries page ) ->
-            ( "Libraries", [ Page.Libraries.view model.zone page |> Html.map (LibrariesMsg model.visits) ] )
+            ( "Libraries", [ Page.Libraries.view model.preferences page |> Html.map (LibrariesMsg model.visits) ] )
 
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
         ( Just Route.Audits, Audits page ) ->
-            ( "Audits", [ Page.Audits.view model.zone page |> Html.map (AuditsMsg model.visits) ] )
+            ( "Audits", [ Page.Audits.view model.preferences page |> Html.map (AuditsMsg model.visits) ] )
 
         ( Just (Route.Audit _), Audit page ) ->
-            Page.Audit.view page
+            Page.Audit.view model.preferences page
                 |> Tuple.mapSecond (\content -> [ Html.map (AuditMsg model.visits) content ])
 
         ( Just Route.History, _ ) ->
             placeholder "History"
 
-        ( Just Route.Settings, _ ) ->
-            placeholder "Settings"
+        ( Just Route.Settings, Settings page ) ->
+            ( "Settings", [ Page.Settings.view page |> Html.map (SettingsMsg model.visits) ] )
 
         ( Just Route.Libraries, _ ) ->
             -- Can't happen: the route and the page change together.
@@ -305,6 +343,9 @@ viewPage model =
 
         ( Just (Route.Audit _), _ ) ->
             placeholder "Audit"
+
+        ( Just Route.Settings, _ ) ->
+            placeholder "Settings"
 
         ( Nothing, _ ) ->
             ( "Not found"

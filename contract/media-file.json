@@ -1,0 +1,164 @@
+{
+  "audio": {
+    "format": "true_hd",
+    "formatLabel": "TrueHD",
+    "immersive": "dolby_atmos",
+    "immersiveLabel": "Dolby Atmos",
+    "language": "eng",
+    "layout": "surround_71",
+    "layoutLabel": "7.1"
+  },
+  "createdAt": "2025-11-24T16:00:00.000Z",
+  "displayName": "Dune (2021)",
+  "durationMs": 9351040,
+  "findings": [
+    {
+      "name": "Low-bitrate 2160p video",
+      "severity": "error",
+      "slug": "low-2160p-bitrate"
+    }
+  ],
+  "id": "01938f2d-0000-7000-8000-000000000002",
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+  "libraryName": "Movies",
+  "modifiedAt": "2023-11-14T22:13:20.000Z",
+  "name": "Dune (2021).mkv",
+  "path": "/media/movies/Dune (2021)/Dune (2021).mkv",
+  "probe": {
+    "audio": [
+      {
+        "bitRateBps": null,
+        "channelLayout": "7.1",
+        "channels": 8,
+        "codec": "truehd",
+        "disposition": {
+          "captions": false,
+          "default": true,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "format": "true_hd",
+        "formatLabel": "TrueHD",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "index": 1,
+        "isLossless": true,
+        "language": "eng",
+        "layout": "surround_71",
+        "layoutLabel": "7.1",
+        "profile": null,
+        "sampleRateHz": 48000,
+        "title": "TrueHD Atmos 7.1"
+      },
+      {
+        "bitRateBps": 768000,
+        "channelLayout": "5.1(side)",
+        "channels": 6,
+        "codec": "eac3",
+        "disposition": {
+          "captions": false,
+          "default": false,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "format": "eac3",
+        "formatLabel": "E-AC-3",
+        "immersive": "dolby_atmos",
+        "immersiveLabel": "Dolby Atmos",
+        "index": 2,
+        "isLossless": false,
+        "language": "eng",
+        "layout": "surround_51",
+        "layoutLabel": "5.1",
+        "profile": "Dolby Digital Plus + Dolby Atmos",
+        "sampleRateHz": 48000,
+        "title": null
+      }
+    ],
+    "bitRateBps": 52386000,
+    "container": "mkv",
+    "containerLabel": "MKV",
+    "durationMs": 9351040,
+    "ffprobeVersion": "7.1.1",
+    "parserVersion": 1,
+    "subtitles": [
+      {
+        "codec": "hdmv_pgs_subtitle",
+        "codecLabel": "PGS",
+        "disposition": {
+          "captions": false,
+          "default": false,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": true,
+          "original": false,
+          "visualImpaired": false
+        },
+        "index": 3,
+        "language": "eng",
+        "title": "SDH"
+      }
+    ],
+    "tookMs": 184,
+    "video": [
+      {
+        "bitDepth": 10,
+        "bitRateBps": null,
+        "codec": "hevc",
+        "codecLabel": "HEVC",
+        "colorPrimaries": "bt2020",
+        "colorSpace": "bt2020nc",
+        "colorTransfer": "smpte2084",
+        "disposition": {
+          "captions": false,
+          "default": true,
+          "dub": false,
+          "forced": false,
+          "hearingImpaired": false,
+          "original": false,
+          "visualImpaired": false
+        },
+        "dolbyVision": {
+          "compatibilityId": 1,
+          "hasBaseLayer": true,
+          "hasEnhancementLayer": false,
+          "hasRpu": true,
+          "level": 6,
+          "profile": 8
+        },
+        "frameRate": 23.976,
+        "hdrFormat": "dolby_vision",
+        "hdrLabel": "Dolby Vision",
+        "height": 1606,
+        "index": 0,
+        "language": null,
+        "pixelFormat": "yuv420p10le",
+        "profile": "Main 10",
+        "resolution": "2160p",
+        "resolutionLabel": "2160p",
+        "title": null,
+        "width": 3840
+      }
+    ]
+  },
+  "probeError": null,
+  "probedAt": "2025-12-06T09:12:20.000Z",
+  "sizeBytes": 61234567890,
+  "updatedAt": "2025-12-06T09:12:20.000Z",
+  "video": {
+    "codec": "hevc",
+    "codecLabel": "HEVC",
+    "hdrFormat": "dolby_vision",
+    "hdrLabel": "Dolby Vision",
+    "height": 1606,
+    "resolution": "2160p",
+    "resolutionLabel": "2160p",
+    "width": 3840
+  }
+}
