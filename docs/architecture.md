@@ -416,6 +416,9 @@ date.
   `update`, `Push` or `Replace`, and `Main`, which holds the navigation key, goes there. `Main` hands the new URL
   back to the page (`Page.MediaFiles.changed`), and only then does the page fetch, so the URL is always what's
   shown. Keeping navigation out of the pages keeps their logic testable without `Main`.
+- Lists that change under the user as jobs finish (the media files, the files probed last, the libraries' stats,
+  History) are keyed by id (`Html.Keyed`), so a row added above doesn't take over the rows below it, and a focused
+  link keeps pointing where it did.
 - Sizes, durations and rates are formatted in the browser (`Format`), in decimal units (1 GB is 10⁹ bytes), with
   the number format's separators. Counts and labels come from the server.
 

@@ -14,14 +14,16 @@ fetches the dashboard again; until the answer is in, it shows what it had.
 import Api
 import Api.Dashboard as Dashboard exposing (Count, Dashboard, LibraryStats, Totals)
 import Api.Event as Event
+import Api.Library as Library
 import Api.MediaFile as MediaFile
 import Api.Preferences exposing (Preferences)
 import Api.Scan as Scan
 import EventStream
 import Format
-import Html exposing (Html, a, dd, div, dl, dt, h2, h3, li, p, span, table, tbody, td, text, th, thead, tr, ul)
+import Html exposing (Html, a, dd, div, dl, dt, h2, h3, li, p, span, table, td, text, th, thead, tr, ul)
 import Html.Attributes exposing (attribute, class, style, title)
 import Html.Events exposing (onClick)
+import Html.Keyed
 import Remote exposing (Remote(..))
 import Route
 import Ui.Badge as Badge
@@ -271,7 +273,9 @@ libraryTable preferences libraries =
                     , heading "pr-6" "Last scan"
                     ]
                 ]
-            , tbody [ class "divide-y divide-gray-100" ] (List.map (libraryRow preferences) libraries)
+            , Html.Keyed.node "tbody"
+                [ class "divide-y divide-gray-100" ]
+                (List.map (\library -> ( Library.idToString library.libraryId, libraryRow preferences library )) libraries)
             ]
         ]
 
@@ -484,8 +488,10 @@ recentlyProbed preferences files =
     else
         div []
             [ card "mt-4"
-                [ ul [ attribute "role" "list", class "divide-y divide-gray-100" ]
-                    (List.map (recentFile preferences) files)
+                [ -- Keyed by file, so that a file probed since doesn't take over
+                  -- the rows (and the focus) of the ones after it.
+                  Html.Keyed.ul [ attribute "role" "list", class "divide-y divide-gray-100" ]
+                    (List.map (\file -> ( MediaFile.idToString file.id, recentFile preferences file )) files)
                 ]
             , a [ Route.href Route.mediaFiles, class "mt-3 inline-block text-sm font-semibold text-indigo-600 hover:text-indigo-500" ]
                 [ text "See all media files →" ]

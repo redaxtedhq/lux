@@ -22,9 +22,10 @@ import Api.MediaFile as MediaFile exposing (Summary)
 import Api.Preferences exposing (Preferences)
 import EventStream
 import Format
-import Html exposing (Html, a, div, form, input, label, option, p, select, span, table, tbody, td, text, th, thead, tr)
+import Html exposing (Html, a, div, form, input, label, option, p, select, span, table, td, text, th, thead, tr)
 import Html.Attributes exposing (attribute, class, classList, for, id, placeholder, selected, type_, value)
 import Html.Events exposing (onInput, onSubmit)
+import Html.Keyed
 import Process
 import Remote exposing (Remote(..))
 import Route exposing (MediaQuery, Navigation(..), Route)
@@ -515,7 +516,10 @@ fileTable preferences files =
                     , heading "w-[10%] pr-6 text-right" "Duration"
                     ]
                 ]
-            , tbody [ class "divide-y divide-gray-100" ] (List.map (fileRow preferences) files)
+            , -- Keyed by file: the list changes under the user as scans finish.
+              Html.Keyed.node "tbody"
+                [ class "divide-y divide-gray-100" ]
+                (List.map (\file -> ( MediaFile.idToString file.id, fileRow preferences file )) files)
             ]
         ]
 

@@ -20,9 +20,10 @@ import Api.Scan as Scan exposing (Scan)
 import EventStream
 import Format
 import Freshness
-import Html exposing (Html, a, div, li, p, text, ul)
+import Html exposing (Html, a, div, li, p, text)
 import Html.Attributes exposing (attribute, class)
 import Html.Events exposing (onClick)
+import Html.Keyed
 import Remote exposing (Remote(..))
 import Route
 import Time
@@ -171,8 +172,10 @@ view preferences model =
                                 Ui.Page.empty "There's nothing on this page."
 
                               else
-                                ul [ attribute "role" "list", class "space-y-4" ]
-                                    (List.map (viewEntry preferences) page.results)
+                                -- Keyed by job, so that a job started since doesn't
+                                -- take over the rows (and the focus) of the ones after.
+                                Html.Keyed.ul [ attribute "role" "list", class "space-y-4" ]
+                                    (List.map (\entry -> ( entryKey entry, viewEntry preferences entry )) page.results)
                             , Ui.Pagination.view preferences
                                 { toRoute = \number -> Route.History { page = number }
                                 , total = jobCount preferences
@@ -181,6 +184,16 @@ view preferences model =
                             ]
             ]
         ]
+
+
+entryKey : Entry -> String
+entryKey entry =
+    case entry of
+        History.Scan scan ->
+            "scan-" ++ Scan.idToString scan.id
+
+        History.AuditRun run ->
+            "audit-run-" ++ Audit.runIdToString run.id
 
 
 jobCount : Preferences -> Int -> String
