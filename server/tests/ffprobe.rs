@@ -4,6 +4,7 @@
 //! generated into a temporary directory; nothing outside it is read.
 #![cfg(unix)]
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,9 +50,33 @@ fn generate_mkv(dir: &Path) -> PathBuf {
 }
 
 /// A stand-in `ffprobe`: a shell script with the given body.
+///
+/// A child process writes it, not this one. Tests run in parallel threads, and
+/// one that spawns a process while this process has the script open for
+/// writing hands that descriptor to its child until the child execs; running
+/// the script in that window fails with "Text file busy" (ETXTBSY) on Linux.
 fn fake_ffprobe(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("fake-ffprobe");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fake ffprobe");
+
+    let mut writer = Command::new("sh")
+        .args(["-c", r#"cat > "$1""#, "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start writing fake ffprobe");
+    writer
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+        .expect("write fake ffprobe");
+    assert!(
+        writer
+            .wait()
+            .expect("finish writing fake ffprobe")
+            .success()
+    );
+
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
         .expect("make fake ffprobe executable");
 
