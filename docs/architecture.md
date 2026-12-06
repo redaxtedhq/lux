@@ -10,19 +10,19 @@ repo) hold the research behind the decisions below.
 
 ## Decisions
 
-| Topic        | Decision                                                                                                         |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Server       | Rust (edition 2024): axum, tokio, sqlx (SQLite), tower-http, tracing, thiserror                                  |
-| Web app      | Elm (`Browser.application`), our own components, no Elm frameworks                                               |
-| CSS          | Tailwind v4 utility classes in Elm. Desktop only, one light theme                                                |
-| Wire types   | No codegen. Hand-written Elm decoders, kept honest by contract fixtures shared with the Rust tests               |
-| SQL          | `sqlx::query_as` (checked at runtime, covered by tests) and embedded `sqlx::migrate!`. No `query!` macros        |
-| Jobs         | Scans and audits start only from a user action. One job at a time. Nothing runs on startup or on a schedule      |
-| Deployment   | One binary with the web app embedded, in one Docker container with `ffprobe`                                     |
-| Live updates | Server-sent events. Events are hints to refetch plus progress; the snapshot endpoints are the source of truth    |
-| Toolchain    | Pinned by `flake.lock` (Rust, Elm, Node, pnpm, ffmpeg). Node is build and test tooling only, never in production |
-| Versions     | Date-based, `YYYY.MM.DD-N`, in `/VERSION`                                                                        |
-| Data         | Fresh database at cutover; nothing is imported from the old app                                                  |
+| Topic        | Decision                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------- |
+| Server       | Rust (edition 2024): axum, tokio, sqlx (SQLite), tower-http, tracing, thiserror                               |
+| Web app      | Elm (`Browser.application`), our own components, no Elm frameworks                                            |
+| CSS          | Tailwind v4 utility classes in Elm. Desktop only, one light theme                                             |
+| Wire types   | No codegen. Hand-written Elm decoders, kept honest by contract fixtures shared with the Rust tests            |
+| SQL          | `sqlx::query_as` (checked at runtime, covered by tests) and embedded `sqlx::migrate!`. No `query!` macros     |
+| Jobs         | Scans and audits start only from a user action. One job at a time. Nothing runs on startup or on a schedule   |
+| Deployment   | One binary with the web app embedded, in one Docker image with `ffprobe` built from source. Not published yet |
+| Live updates | Server-sent events. Events are hints to refetch plus progress; the snapshot endpoints are the source of truth |
+| Toolchain    | Pinned by `flake.lock` (Rust, Elm, Node, pnpm, ffmpeg); the images match it. Node is never in production      |
+| Versions     | Date-based, `YYYY.MM.DD-N`, in `/VERSION`                                                                     |
+| Data         | Fresh database at cutover; nothing is imported from the old app                                               |
 
 ## Shape
 
@@ -169,8 +169,10 @@ Cancelling stops the walk at its next entry (or abandons it, if a stalled share 
 probes, and drops the running ones, which kills their ffprobe. Nothing is swept and `lastScannedAt` doesn't change.
 A cancel that arrives after the last file has been handled is too late, and the library scan completes: its walk
 was complete, so the sweep is still right. SIGTERM cancels the running scan at once, refuses new ones
-(`503 shutting_down`), and waits up to five seconds for the scan to record that it was cancelled; blocking work left
-over (a walk stuck on a dead share) gets one more second before the process exits anyway. Scans still `running` at
+(`503 shutting_down`), and gives open requests and the scan seven seconds, from the signal, to finish and record that
+it was cancelled. A request still open then (a client that stopped sending its body, a backup still being copied) is
+dropped. Closing the database gets up to one more second, and blocking work left over (a walk stuck on a dead share)
+one more, before the process exits anyway: nine seconds at most, inside the ten `docker stop` waits. Scans still `running` at
 startup (the process was killed) are marked failed, never resumed. That happens after the port is bound, so a second
 copy started by mistake on the same port exits without touching the first one's scan.
 
@@ -240,8 +242,8 @@ the stream tables, and files whose probe failed have none, so they break no audi
 
 Deferred, with reasons:
 
-- Findings name the file, not the track that broke the rule: the file's page (M8) shows its tracks.
-- Audits are fixed, thresholds included. Making them settings was considered for M7 and declined: findings mean the
+- Findings name the file, not the track that broke the rule: the file's page shows its tracks.
+- Audits are fixed, thresholds included. Making them settings was considered and declined: findings mean the
   same thing everywhere, and nothing has asked for it yet.
 
 An audit's page fetches the audit and a page of its findings separately, and takes a response only if it answers
@@ -496,6 +498,7 @@ Deferred, with reasons:
 | Contract    | `contract/`, `web/tests/ContractFixtures.elm` | Every JSON shape, rendered by the server and decoded by the web app        |
 | Web         | `web/tests/`                                  | Routes, formatting, decoders, and each page's `update` and `view`          |
 | End to end  | `web/e2e/`                                    | The release binary in Chromium, Firefox and WebKit                         |
+| Image       | `docker/smoke-test.sh`                        | The Docker image: a scan with its ffprobe, users, PID 1, `docker stop`     |
 
 The end-to-end tests are Playwright's, run against the release binary (`just test-e2e` builds it), so they cover
 the embedded assets and the server's real HTTP as well as the browser-only parts (the custom elements, the ports,
@@ -517,6 +520,112 @@ They found four bugs, all fixed: WebKit reusing answers, twice over (see "API co
 the event stream open until its first keep-alive (see "Events"), and, on macOS only, a quick probe waiting for a
 slow one. On macOS the standard library makes a child's pipes and marks them close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
 held them open; ffprobe is now started by one thread at a time.
+
+## Deployment
+
+Lūx ships as one Docker image, built from the `Dockerfile` at the root. It isn't published to a registry yet: the
+README has users build it from a clone (`just docker-build` does the same, as `lux:local`).
+
+**The build** has three stages and a runtime:
+
+- **ffprobe**, compiled from FFmpeg's release tarball at the flake's version (9.0.2), fetched by `ADD --checksum`
+  (the tarball's signature checks out against FFmpeg's release key; the Dockerfile notes which). Only FFmpeg's own
+  demuxers, parsers and decoders, plus zlib and bzip2 for compressed Matroska tracks: no encoders, muxers, filters,
+  devices, network or hardware acceleration, and nothing GPL, so the binary is LGPL. It's 16 MB and links only libc,
+  zlib and bzip2; Debian's `ffmpeg` package would add 400 MB and 212 libraries. On 15 generated samples (H.264,
+  10-bit HEVC with HDR10 and HLG, AV1 in MKV and MP4, VP9, MPEG-2, MJPEG; AAC, AC-3, E-AC-3, TrueHD, DTS, FLAC, Opus,
+  PCM; SRT, ASS and mov_text subtitles; attachments, cover art, zlib-compressed tracks, two video tracks), its reports
+  are byte for byte the flake's full ffprobe's, with the server's arguments. AV1 needs no decoder library: the
+  parser gives what ffprobe reports. The stage takes about a minute on Apple silicon, a few under amd64 emulation,
+  and is cached until its version changes.
+- **The web app**, with the Node, pnpm and Elm of the CI web image.
+- **The server**, with the CI server image's Rust. Dependencies are built in a layer of their own, against a
+  stand-in crate, so a source change recompiles only Lūx. The build context has no `.git`, so the commit comes in
+  as the `LUX_COMMIT` build argument; `build.rs` reads `/VERSION`.
+- **The runtime**: `debian:trixie-slim`, `tini`, ffprobe and `lux` (about 110 MB on amd64). `.dockerignore`
+  admits only what the build reads.
+
+Versions in the Dockerfile must match the flake and the CI images, by hand: bumping FFmpeg means its version and
+checksum in the Dockerfile too. Base images are tags, not digests, and Dependabot leaves Docker alone (see
+`.github/dependabot.yml`), so the toolchain moves only when the flake does.
+
+**In the container:**
+
+- `LUX_HOST=0.0.0.0`, port 8040, the database at `/data/lux.db` on a volume, and `LUX_FFPROBE_PATH` pointing at
+  the image's ffprobe. Media is mounted read-only wherever the user likes; `/media` in the examples.
+- It runs as 1000:1000, which owns `/data` in the image, so a new named volume is writable. `--user` runs it as
+  someone else (Unraid's appdata belongs to 99:100), with a `/data` that user owns; no passwd entry is needed. When
+  the database can't be opened, the error names the uid and gid the process runs as (from `/proc/self/status`),
+  since a volume owned by someone else is the usual cause. A PUID/PGID entrypoint that starts as root and changes
+  ownership was considered and declined: the container never runs as root.
+- **`tini` is PID 1** (`ENTRYPOINT ["/usr/bin/tini", "-s", "--"]`), and passes SIGTERM on to `lux`. The binary
+  reaps its own children (tokio waits for each ffprobe, and kills one that's dropped), but as PID 1 it wouldn't reap
+  processes it didn't start: an orphan (from a `docker exec`, say) stayed a zombie in a test without tini, and was
+  reaped with it. `-s` keeps tini reaping when something else is PID 1 (`docker run --init`).
+- `docker stop` sends SIGTERM, and kills the container if it hasn't exited after its stop timeout. Lūx cancels a
+  running scan at once and exits within nine seconds whatever is open (see "Scans"); usually in well under one. The
+  timeout is traditionally ten seconds, but Docker 29.7 made the default configurable (`default-stop-timeout`), and
+  the Docker Desktop this was written on kills after about three, which would cut short a stop held up by a stuck
+  request. An image can't set it, so the README's examples do (`--stop-timeout 10`, `stop_grace_period: 10s`), and
+  so does the smoke test. A container killed anyway loses the scan it was running, which is marked failed at the next
+  start.
+- **`HEALTHCHECK` runs `lux healthcheck`**, a subcommand that sends one HTTP/1.1 `GET /api/health` over a plain
+  socket to the address `LUX_HOST` and `LUX_PORT` name (loopback when listening everywhere) and exits 0 on a 200.
+  The image has no curl or wget, and the subcommand needs no new dependency. With `LUX_PORT=0` there's no port to
+  ask, and it fails.
+- Logs are plain text on stdout, without colors unless stdout is a terminal.
+
+**The smoke test** (`docker/smoke-test.sh`, `just docker-smoke`) runs the image as a user would. It generates
+sample media with ffmpeg (testsrc and a sine; never real media) in a temp dir, mounted read-only, and gives the
+database a volume of its own. It checks that the server answers on a published port with the image's ffprobe, runs
+as 1000:1000 under tini as PID 1 (and as another user with `--user`), stops with the uid to fix when `/data` isn't
+writable, and that Docker reports it healthy. It scans the samples through the API and checks what the image's
+ffprobe found, including a failed probe. It checks that an orphan is reaped and that a cancelled scan leaves no
+ffprobe behind. Then, with a scan running and a request whose body never arrives held open, it runs `docker stop`
+(with a ten-second stop timeout), checks the exit code (0), the time (under ten seconds; the request makes it wait
+out the seven) and that the request was dropped, starts the container again, and checks that the scan was recorded
+as cancelled and the data kept. The scans it cancels and stops are of 2,000 links to a sample with 16 audio tracks,
+probed one at a time: ten seconds or more of scanning, where the test acts within a second of the first probe.
+That's a margin rather than a gate (a gate would take a stand-in ffprobe, and the point is the real one), and a
+scan that finishes first fails the test with that reason. It removes the
+container, the volume and the temp dir however it ends. It needs only Docker, curl and bash, and ffmpeg on `PATH`
+or in an image (`LUX_SMOKE_FFMPEG_IMAGE`). JSON fields are picked out with `grep`, since the API's JSON is compact.
+
+**CI** builds the image for linux/amd64 and smoke-tests it (`.buildkite/scripts/image.sh`), but not on every build:
+
+- **On a release.** A release is a tag `v<VERSION>` (`v2026.12.07-1`) on the commit that set `/VERSION`; its build
+  runs `:docker: Image (release)`, which first checks that the tag is `v` plus `/VERSION` and that `/VERSION` is a
+  release (`YYYY.MM.DD-N`, not `unreleased`). When publishing comes, it belongs in that job, after the smoke test,
+  pushing the image that passed it rather than a rebuild: what's released is what was tested.
+- **When the image's own files change** (`Dockerfile`, `.dockerignore`, `docker/`, `image.sh`): `:docker: Image`,
+  through `if_changed`, which the agent applies when `bootstrap.sh` uploads the steps. So a change that breaks the
+  build is caught on its pull request, not at the next release.
+
+A server change that only misbehaves in the container (startup, shutdown, configuration, probing) isn't caught until
+the release, unless whoever makes it runs `just docker-smoke`, as AGENTS.md asks. Building the image on every build
+would catch it sooner, for a few minutes of every build; that was judged not worth it.
+
+The job runs on the hosted agent's own image, which has Docker, with ffmpeg from the CI server image. Layers are
+cached in the hosted registry (`lux-image-cache`, every stage's, through a BuildKit container builder), so the
+ffprobe stage and the Rust dependencies are rebuilt only when they change. Nothing is pushed anywhere else. Tag
+builds need the Buildkite pipeline to build tags, which is a setting of the pipeline, outside this repository.
+
+The image builds natively for whichever platform builds it. arm64 is built and smoke-tested on Apple silicon by
+hand; CI builds only amd64, which is what Unraid runs.
+
+Deferred, with reasons:
+
+- **Publishing** (to GHCR, say, tagged with `/VERSION` and `latest`) waits for a first release; until then users
+  build the image. It would need a registry token in Buildkite; the release job is where it goes (see above).
+- **An Unraid template** needs a published image to point at. The README describes the fields to fill in instead.
+- **arm64 in CI**: only by hand for now. Natively it would need an arm64 queue and a manifest that joins the two;
+  under emulation, compiling ffprobe and Lūx is slow, and emulation can hide failures.
+- **Security updates** reach the image only when it's rebuilt: Debian's when the build pulls a newer base image
+  (`docker build --pull`, as the README's upgrade steps do; a plain rebuild reuses the cached base and package
+  layers), ffprobe only when the Dockerfile's FFmpeg version is bumped, with the flake. ffprobe reads only headers, of files the user
+  chose, so a timely FFmpeg bump on a security release is the commitment.
+- The CI server image's ffmpeg is Debian's (7.1.6), not the flake's 9.0.2. It generates the server tests' and the
+  smoke test's media, which any recent ffmpeg can do; the probing that matters runs on 9.0.2 everywhere else.
 
 ## Changes from the old app
 
@@ -555,7 +664,7 @@ Deliberate differences, so a comparison between the two doesn't flag them as bug
   primaries.
 - ffprobe's version is read once at startup and stamped on every probe, instead of being requested on each run.
 
-A field-by-field comparison of the old parser and the new one over the ten fixtures (M2) found no other
+A field-by-field comparison of the old parser and the new one over the ten fixtures found no other
 differences.
 
 - File sizes are native 64-bit integers, not text.
@@ -582,34 +691,3 @@ differences.
 - A file's page shows the audits it breaks and its library by name, every track's derived values beside the raw
   ones, and the ffprobe report in a section that can be closed, copied or opened as JSON (the old app's dialog
   couldn't be closed, and lost the report's line breaks).
-
-## Roadmap
-
-One branch and pull request per milestone.
-
-| #   | Milestone                                                                              | Status |
-| --- | -------------------------------------------------------------------------------------- | ------ |
-| M1  | Skeleton: server, web app, embedded assets, dev loop, tooling                          | done   |
-| M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
-| M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
-| M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
-| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
-| M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
-| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
-| M8a | Media files in the web app: the list, a file's page, links to files, search palette    | done   |
-| M8b | The rest of the web app: the Dashboard and History pages                               | done   |
-| M9a | End-to-end tests: Playwright against the release binary, in CI                         | done   |
-| M9b | Docker image, README for running it                                                    |        |
-
-M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
-search, history, the dashboard, preferences with the Settings page, and backup. The web app has decoders for media
-files, history and the dashboard, checked against the contract; their requests come with their pages in M8.
-
-M8 ships as two pull requests too. M8a: the media files list (its own entry in the sidebar), a file's page with its
-tracks, findings and raw ffprobe report, links to files from the audits' findings, and the search palette. M8b: the
-Dashboard and History pages, which link into M8a's.
-
-M9 ships as two pull requests as well. M9a: the end-to-end tests, and the server bugs they found. M9b: the Docker
-image, and a README for running Lūx.
-
-[^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".

@@ -1,0 +1,18 @@
+# Only what the Dockerfile builds from. Everything else (target/, node_modules/,
+# web/dist/, local databases, .git) stays out of the build context.
+*
+!/Cargo.toml
+!/Cargo.lock
+!/VERSION
+!/server/Cargo.toml
+!/server/build.rs
+!/server/migrations/
+!/server/src/
+!/web/package.json
+!/web/pnpm-lock.yaml
+!/web/.npmrc
+!/web/elm.json
+!/web/index.html
+!/web/vite.config.js
+!/web/public/
+!/web/src/

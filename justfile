@@ -63,7 +63,7 @@ run: build
 
 # ── Check ─────────────────────────────────────────────────────────────────
 
-# Everything CI checks: formatting, lints, types, tests, the release build and the end-to-end tests
+# Everything CI checks but the image (see docker-smoke): formats, lints, types, tests, the release build, end-to-end tests
 ci: fmt-check lint check test build test-e2e
 
 # Type-check the server and the web app
@@ -131,6 +131,16 @@ test-e2e *args: build
 # Rewrite the contract fixtures (contract/, web/tests/ContractFixtures.elm) from the server's types
 contract-update:
     LUX_UPDATE_CONTRACT=1 cargo test --test contract
+
+# ── Docker ────────────────────────────────────────────────────────────────
+
+# Build the Docker image as lux:local, for this machine's platform; extra arguments go to `docker build`
+docker-build *args: (_require "docker")
+    docker build --build-arg LUX_COMMIT="$(git rev-parse --short HEAD)" --tag lux:local {{ args }} .
+
+# Build the image, then smoke-test it: generated media, a scan, and `docker stop` mid-scan
+docker-smoke: docker-build
+    docker/smoke-test.sh lux:local
 
 # ── Housekeeping ──────────────────────────────────────────────────────────
 

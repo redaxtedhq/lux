@@ -24,13 +24,17 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     #[error(
-        "could not open the database at {}: {source}. Set LUX_DATABASE_PATH to a file in a writable directory",
-        path.display()
+        "could not open the database at {}: {source}. Check that its directory exists and is writable{}, or set LUX_DATABASE_PATH to a file in one that is",
+        path.display(),
+        runs_as.as_deref().map(|user| format!(" by {user}, which Lūx runs as")).unwrap_or_default()
     )]
     Open {
         path: PathBuf,
         #[source]
         source: sqlx::Error,
+        /// "uid 1000, gid 1000", where the OS says: in a container, the
+        /// volume's owner is what usually needs fixing.
+        runs_as: Option<String>,
     },
 
     #[error("could not apply database migrations: {0}")]
@@ -60,6 +64,7 @@ pub async fn open(path: &Path) -> Result<SqlitePool, DbError> {
         .map_err(|source| DbError::Open {
             path: path.to_owned(),
             source,
+            runs_as: process_user(),
         })?;
 
     migrate(&pool).await?;
@@ -86,11 +91,38 @@ pub async fn open_in_memory() -> Result<SqlitePool, DbError> {
         .map_err(|source| DbError::Open {
             path: PathBuf::from(":memory:"),
             source,
+            runs_as: None,
         })?;
 
     migrate(&pool).await?;
 
     Ok(pool)
+}
+
+/// The user and group this process runs as, as "uid 1000, gid 1000", read
+/// from `/proc/self/status` (Linux only; the standard library doesn't say,
+/// and `libc` would need `unsafe`).
+fn process_user() -> Option<String> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    user_from_status(&status)
+}
+
+/// The effective ids, the second of the four on each line: real, effective,
+/// saved, filesystem.
+fn user_from_status(status: &str) -> Option<String> {
+    let effective = |field: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .and_then(|ids| ids.split_whitespace().nth(1))
+            .map(str::to_owned)
+    };
+
+    Some(format!(
+        "uid {}, gid {}",
+        effective("Uid:")?,
+        effective("Gid:")?
+    ))
 }
 
 async fn migrate(pool: &SqlitePool) -> Result<(), MigrateError> {
@@ -186,6 +218,18 @@ mod tests {
         // Opening it again finds the migrations already applied.
         pool.close().await;
         open(&path).await.unwrap();
+    }
+
+    #[test]
+    fn test_user_from_status_reads_the_effective_ids() {
+        let status =
+            "Name:\tlux\nUmask:\t0022\nUid:\t99\t1000\t1000\t1000\nGid:\t100\t1000\t1000\t1000\n";
+
+        assert_eq!(
+            user_from_status(status).as_deref(),
+            Some("uid 1000, gid 1000")
+        );
+        assert_eq!(user_from_status("Name:\tlux\n"), None);
     }
 
     #[tokio::test]

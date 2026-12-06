@@ -6,8 +6,8 @@ Lūx probes the media files in your libraries with `ffprobe`, stores the metadat
 app: library overviews, audits (files that break a rule), and per-file detail. It's single-user and runs on a NAS.
 It is not a media server, player or transcoder.
 
-Read `docs/architecture.md` before changing behavior: it lists the decisions, the invariants, the API conventions
-and the roadmap.
+Read `docs/architecture.md` before changing behavior: it lists the decisions, the invariants, the API conventions,
+and what's deferred and why.
 
 Stack: a Rust server (axum, tokio, sqlx/SQLite) that serves a JSON API and embeds the web app, which is written in
 Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake (`direnv allow`, or `nix develop`).
@@ -40,9 +40,14 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 - `contract/`: the API's JSON, rendered by `server/tests/contract.rs` and also written into
   `web/tests/ContractFixtures.elm`. Generated: change them with `just contract-update`, never by hand.
 - `docs/`: architecture and decisions.
+- `Dockerfile`, `.dockerignore`: the image (ffprobe built from FFmpeg's source, the web app, the release binary,
+  a slim runtime with tini). `docker/smoke-test.sh` tests it; `docker-compose.yml` is the example for users. See
+  "Deployment" in `docs/architecture.md`. Its tool versions, FFmpeg's included, must match the flake.
 - `.buildkite/`: CI on Buildkite hosted agents. A bootstrap step builds the images in `images/` (tagged by content
-  hash, so they rebuild only when their Dockerfile changes), then uploads `pipeline.ci.yml`: a server job and a web
-  job and an end-to-end job, each running a script from `scripts/` that calls the `just` recipes. Tool versions in the images must match
+  hash, so they rebuild only when their Dockerfile changes), then uploads `pipeline.ci.yml`: a server job, a web
+  job and an end-to-end job, each running a script from `scripts/` that calls the `just` recipes, and an image job
+  that builds the Docker image for amd64 and runs its smoke test, only on a release tag (`v<VERSION>`) or when the
+  image's own files change (nothing is published). Tool versions in the images must match
   the flake. To reproduce a failure on Apple silicon, build the image for `linux/arm64`: amd64
   emulation can hide failures (a missing program can look like one that ran and exited 127).
 
@@ -62,7 +67,9 @@ The `justfile` is the single entry point. Recipe names use hyphens.
   arguments to `playwright test` (`--project chromium`, a file name, `-g <title>`).
 - `just contract-update`: rewrite the contract fixtures after changing the API's JSON, then update the Elm
   decoders to match.
-- `just ci`: everything CI checks, then the release build.
+- `just docker-build <args>`: the Docker image, as `lux:local`, for this machine's platform. `just docker-smoke`
+  builds it and runs the smoke test (needs Docker, and ffmpeg on `PATH`).
+- `just ci`: everything CI checks, then the release build, except the image: run `just docker-smoke` for that.
 
 ## Conventions
 
@@ -88,7 +95,8 @@ Add or update tests for changed behavior: end-to-end tests for what only a brows
 ports in `main.js`, `Main`'s wiring, flows across pages). They set up through the API and check what the pages show,
 and wait on conditions, never on time: a file whose content says `gated` holds its probe until the test calls
 `lux.openGate()`. For code changes run `just check`, `just lint` and the relevant tests; `just ci` (which includes
-the end-to-end tests) before declaring a milestone done. Report what ran and what didn't; don't imply tests passed if they
+the end-to-end tests) before opening a pull request, and `just docker-smoke` when the change could affect the
+image (the Dockerfile, startup, shutdown, configuration, probing). Report what ran and what didn't; don't imply tests passed if they
 weren't run.
 
 ## Safety
@@ -102,4 +110,4 @@ weren't run.
 ## Git
 
 Conventional commits (`feat(server): …`, `fix(web): …`, `chore(repo): …`). One branch and pull request per
-milestone. Commits are GPG-signed. Don't push or open pull requests unless asked.
+change. Commits are GPG-signed. Don't push or open pull requests unless asked.
