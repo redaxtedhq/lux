@@ -10,6 +10,8 @@ import Html.Attributes exposing (class)
 import Json.Decode as Decode exposing (Decoder)
 import Page.Audit
 import Page.Audits
+import Page.Dashboard
+import Page.History
 import Page.Libraries
 import Page.MediaFile
 import Page.MediaFiles
@@ -80,11 +82,13 @@ type Stream
 {-| The current page's own state, for the pages that have any.
 -}
 type Page
-    = Libraries Page.Libraries.Model
+    = Dashboard Page.Dashboard.Model
+    | Libraries Page.Libraries.Model
     | MediaFiles Page.MediaFiles.Model
     | MediaFile Page.MediaFile.Model
     | Audits Page.Audits.Model
     | Audit Page.Audit.Model
+    | History Page.History.Model
     | Settings Page.Settings.Model
     | Static
 
@@ -134,6 +138,9 @@ zonesDecoder =
 initPage : Page.Settings.Zones -> Int -> Maybe Route -> ( Page, Cmd Msg )
 initPage zones visit route =
     case route of
+        Just Route.Dashboard ->
+            Page.Dashboard.init |> wrap Dashboard (DashboardMsg visit)
+
         Just Route.Libraries ->
             Page.Libraries.init |> wrap Libraries (LibrariesMsg visit)
 
@@ -148,6 +155,9 @@ initPage zones visit route =
 
         Just (Route.Audit audit) ->
             Page.Audit.init audit |> wrap Audit (AuditMsg visit)
+
+        Just (Route.History { page }) ->
+            Page.History.init page |> wrap History (HistoryMsg visit)
 
         Just Route.Settings ->
             Page.Settings.init zones |> wrap Settings (SettingsMsg visit)
@@ -175,11 +185,13 @@ type Msg
     | StreamUpdated EventStream.Message
     | PaletteMsg SearchPalette.Msg
       -- With the visit they belong to.
+    | DashboardMsg Int Page.Dashboard.Msg
     | LibrariesMsg Int Page.Libraries.Msg
     | MediaFilesMsg Int Page.MediaFiles.Msg
     | MediaFileMsg Int Page.MediaFile.Msg
     | AuditsMsg Int Page.Audits.Msg
     | AuditMsg Int Page.Audit.Msg
+    | HistoryMsg Int Page.History.Msg
     | SettingsMsg Int Page.Settings.Msg
 
 
@@ -209,6 +221,12 @@ update msg model =
 
                         else
                             enter route model
+
+                    ( Just (Route.History _), Just (Route.History after), History page ) ->
+                        -- Another page of the history.
+                        Page.History.goTo after.page page
+                            |> wrap History (HistoryMsg model.visits)
+                            |> Tuple.mapFirst (\history -> { model | route = route, page = history })
 
                     ( Just (Route.MediaFiles _), Just (Route.MediaFiles after), MediaFiles page ) ->
                         -- Another search, filter or page of the files.
@@ -275,6 +293,18 @@ update msg model =
         ( StreamUpdated (EventStream.Received _), _ ) ->
             ( model, Cmd.none )
 
+        ( DashboardMsg visit pageMsg, Dashboard pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Dashboard.update pageMsg pageModel
+                    |> wrap Dashboard (DashboardMsg visit)
+                )
+
+        ( HistoryMsg visit pageMsg, History pageModel ) ->
+            ifCurrent visit model <|
+                (Page.History.update pageMsg pageModel
+                    |> wrap History (HistoryMsg visit)
+                )
+
         ( LibrariesMsg visit pageMsg, Libraries pageModel ) ->
             ifCurrent visit model <|
                 (Page.Libraries.update pageMsg pageModel
@@ -336,6 +366,12 @@ update msg model =
 
                     Nothing ->
                         ( { model | page = Settings page }, pageCmd )
+
+        ( DashboardMsg _ _, _ ) ->
+            ( model, Cmd.none )
+
+        ( HistoryMsg _ _, _ ) ->
+            ( model, Cmd.none )
 
         ( LibrariesMsg _ _, _ ) ->
             -- A response for a page that has since been left.
@@ -401,6 +437,12 @@ subscriptions model =
         [ EventStream.listen StreamUpdated
         , SearchPalette.subscriptions model.palette PaletteMsg
         , case model.page of
+            Dashboard _ ->
+                Sub.map (DashboardMsg model.visits) Page.Dashboard.subscriptions
+
+            History _ ->
+                Sub.map (HistoryMsg model.visits) Page.History.subscriptions
+
             Libraries _ ->
                 Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions
 
@@ -462,6 +504,12 @@ viewPage model =
             Page.MediaFile.view model.preferences page
                 |> Tuple.mapSecond (\content -> [ Html.map (MediaFileMsg model.visits) content ])
 
+        ( Just Route.Dashboard, Dashboard page ) ->
+            ( "Dashboard", [ Page.Dashboard.view model.preferences page |> Html.map (DashboardMsg model.visits) ] )
+
+        ( Just (Route.History _), History page ) ->
+            ( "History", [ Page.History.view model.preferences page |> Html.map (HistoryMsg model.visits) ] )
+
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
@@ -472,7 +520,7 @@ viewPage model =
             Page.Audit.view model.preferences page
                 |> Tuple.mapSecond (\content -> [ Html.map (AuditMsg model.visits) content ])
 
-        ( Just Route.History, _ ) ->
+        ( Just (Route.History _), _ ) ->
             placeholder "History"
 
         ( Just Route.Settings, Settings page ) ->

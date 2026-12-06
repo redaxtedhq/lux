@@ -1,4 +1,4 @@
-module Ui.Scan exposing (panel)
+module Ui.Scan exposing (libraries, panel)
 
 {-| A scan, as it runs and once it has finished: what it covers, how far each
 library's part has got, and what it did.
@@ -42,9 +42,16 @@ panel config scan =
               else
                 Button.view Button.Secondary [ onClick config.onDismiss ] "Dismiss"
             ]
-        , ul [ attribute "role" "list", class "mt-4 divide-y divide-gray-100" ]
-            (List.map (viewLibrary config.preferences) scan.libraries)
+        , div [ class "mt-4" ] [ libraries config.preferences scan.libraries ]
         ]
+
+
+{-| Each library's part of a scan: how far it has got, or what it did.
+-}
+libraries : Preferences -> List LibraryScan -> Html msg
+libraries preferences parts =
+    ul [ attribute "role" "list", class "divide-y divide-gray-100" ]
+        (List.map (viewLibrary preferences) parts)
 
 
 title : Scan -> String

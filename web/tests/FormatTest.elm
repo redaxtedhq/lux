@@ -75,6 +75,10 @@ suite =
             \_ ->
                 List.map Format.duration [ 0, 38900, 2530000, 9351040, 3600000 ]
                     |> Expect.equal [ "0s", "38s", "42m 10s", "2h 35m", "1h 0m" ]
+        , test "running times" <|
+            \_ ->
+                List.map (Format.runningTime Preferences.defaults) [ 9351040, 86400000, 6907000000, 100000 * 86400000 ]
+                    |> Expect.equal [ "2h 35m", "1d 0h", "79d 22h", "100,000d 0h" ]
         , test "bit rates" <|
             \_ ->
                 List.map (Format.bitRate Preferences.defaults) [ 640000, 999600, 24312345, 1536000 ]

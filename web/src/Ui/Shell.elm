@@ -91,7 +91,7 @@ navigation =
     , ( Route.Libraries, "Libraries", Icon.libraries )
     , ( Route.mediaFiles, "Media files", Icon.mediaFiles )
     , ( Route.Audits, "Audits", Icon.audits )
-    , ( Route.History, "History", Icon.history )
+    , ( Route.history, "History", Icon.history )
     , ( Route.Settings, "Settings", Icon.settings )
     ]
 

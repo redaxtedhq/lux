@@ -1,14 +1,13 @@
-module Api.History exposing (Entry(..), entryDecoder)
+module Api.History exposing (Entry(..), entryDecoder, list)
 
 {-| History: the scans and audit runs, newest first, in one list (pages of
 it, with `Api.pageDecoder`).
 
-The request comes with the page that makes it.
-
-@docs Entry, entryDecoder
+@docs Entry, entryDecoder, list
 
 -}
 
+import Api
 import Api.Audit as Audit
 import Api.Scan as Scan
 import Json.Decode as Decode exposing (Decoder)
@@ -34,3 +33,10 @@ entryDecoder =
                     _ ->
                         Decode.fail ("unknown kind of job " ++ kind)
             )
+
+
+{-| Page `page` (from 1), newest first.
+-}
+list : Int -> (Result Api.Error (Api.Page Entry) -> msg) -> Cmd msg
+list page toMsg =
+    Api.get ("/history?page=" ++ String.fromInt page) (Api.expectJson toMsg (Api.pageDecoder entryDecoder))
