@@ -7,7 +7,7 @@
 //! completes, files without that stamp are swept. Each save is one
 //! transaction, so a file's probe and streams are always replaced together.
 
-mod labels;
+pub mod labels;
 mod read;
 mod search;
 mod streams;

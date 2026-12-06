@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -6,20 +5,7 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::db;
 use crate::libraries::{self, LibraryFields};
-use crate::probe::{self, ProbeOutput};
-
-/// A real ffprobe report from the fixtures, parsed.
-fn fixture(name: &str) -> ProbeOutput {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/ffprobe")
-        .join(format!("{name}.json"));
-    let raw_json = std::fs::read_to_string(&path).unwrap();
-
-    ProbeOutput {
-        metadata: probe::parse(raw_json.as_bytes()).unwrap(),
-        raw_json,
-    }
-}
+use crate::probe::{ProbeOutput, fixture};
 
 async fn library(pool: &SqlitePool, name: &str) -> LibraryId {
     let fields = LibraryFields {

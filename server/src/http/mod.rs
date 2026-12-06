@@ -3,6 +3,7 @@
 mod assets;
 mod audits;
 mod backup;
+mod dashboard;
 mod error;
 pub mod events;
 pub mod extract;
@@ -52,6 +53,7 @@ fn routes(state: AppState) -> Router {
         .merge(libraries::routes())
         .merge(scans::routes())
         .merge(audits::routes())
+        .merge(dashboard::routes())
         .merge(history::routes())
         .merge(media_files::routes())
         .merge(preferences::routes())
