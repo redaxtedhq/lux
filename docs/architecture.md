@@ -480,11 +480,16 @@ One branch and pull request per milestone.
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
-| M8  | The rest of the web app: components, pages, search palette                             |        |
+| M8a | Media files in the web app: the list, a file's page, links to files, search palette   |        |
+| M8b | The rest of the web app: the Dashboard and History pages                               |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
 M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
 search, history, the dashboard, preferences with the Settings page, and backup. The web app has decoders for media
 files, history and the dashboard, checked against the contract; their requests come with their pages in M8.
+
+M8 ships as two pull requests too. M8a: the media files list (its own entry in the sidebar), a file's page with its
+tracks, findings and raw ffprobe report, links to files from the audits' findings, and the search palette. M8b: the
+Dashboard and History pages, which link into M8a's.
 
 [^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".
