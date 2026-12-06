@@ -23,4 +23,37 @@ customElements.define(
   },
 );
 
-Elm.Main.init();
+const app = Elm.Main.init();
+followEvents(app.ports);
+
+// Keeps the server's event stream open and hands each event's JSON to Elm,
+// which decodes it (see EventStream.elm). The browser retries a stream that
+// drops by itself, but gives up for good when an attempt gets an answer that
+// isn't a stream (a proxy's 502 while the server restarts), so then it's
+// reopened here, waiting longer after each failure, up to half a minute.
+function followEvents(ports) {
+  // Elm leaves out ports nothing subscribes to.
+  if (!ports?.serverEvent || !ports.eventStreamChanged) return;
+
+  const shortestWait = 1000;
+  const longestWait = 30_000;
+  let wait = shortestWait;
+
+  const open = () => {
+    const source = new EventSource("/api/events");
+    source.addEventListener("open", () => {
+      wait = shortestWait;
+      ports.eventStreamChanged.send(true);
+    });
+    source.addEventListener("message", (event) => ports.serverEvent.send(event.data));
+    source.addEventListener("error", () => {
+      ports.eventStreamChanged.send(false);
+      if (source.readyState === EventSource.CLOSED) {
+        setTimeout(open, wait);
+        wait = Math.min(wait * 2, longestWait);
+      }
+    });
+  };
+
+  open();
+}

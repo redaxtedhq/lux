@@ -1,12 +1,16 @@
-module Page.Audit exposing (Model, Msg, goTo, init, update, view)
+module Page.Audit exposing (Model, Msg, goTo, init, subscriptions, update, view)
 
 {-| One audit: what it checks, and the files that break it, a page at a time.
 The page number is in the URL, so the browser's Back goes to the previous
-page of findings.
+page of findings. When a run of the audits completes, or a scan finishes (it
+may remove files, which takes their findings with them), the page fetches both
+again.
 -}
 
 import Api
 import Api.Audit as Audit exposing (Audit, Finding)
+import Api.Event as Event
+import EventStream
 import Format
 import Html exposing (Html, a, div, li, nav, p, span, text, ul)
 import Html.Attributes exposing (attribute, class)
@@ -28,58 +32,106 @@ type alias Model =
     , page : Int
     , audit : Remote Audit
     , findings : Remote (Api.Page Finding)
+
+    -- Count the requests for each. A response is taken only if it answers
+    -- the latest, so an older one can't undo a newer one. (`Main` drops
+    -- responses for an earlier visit to the page.)
+    , auditRequest : Int
+    , findingsRequest : Int
     }
 
 
 init : { slug : String, page : Int } -> ( Model, Cmd Msg )
 init { slug, page } =
-    ( { slug = slug, page = page, audit = Loading, findings = Loading }
-    , Cmd.batch [ Audit.get slug (GotAudit slug), Audit.findings slug page (GotFindings slug page) ]
-    )
+    fetch { slug = slug, page = page, audit = Loading, findings = Loading, auditRequest = 0, findingsRequest = 0 }
 
 
 {-| Shows another page of the same audit's findings.
 -}
 goTo : Int -> Model -> ( Model, Cmd Msg )
 goTo page model =
-    ( { model | page = page, findings = Loading }
-    , Audit.findings model.slug page (GotFindings model.slug page)
+    fetchFindings { model | page = page, findings = Loading }
+
+
+{-| Asks for the audit and the page of findings, superseding any request
+still on its way. What's shown stays until the answers arrive.
+-}
+fetch : Model -> ( Model, Cmd Msg )
+fetch model =
+    let
+        number =
+            model.auditRequest + 1
+
+        ( fetching, findingsCmd ) =
+            fetchFindings { model | auditRequest = number }
+    in
+    ( fetching, Cmd.batch [ Audit.get model.slug (GotAudit number), findingsCmd ] )
+
+
+fetchFindings : Model -> ( Model, Cmd Msg )
+fetchFindings model =
+    let
+        number =
+            model.findingsRequest + 1
+    in
+    ( { model | findingsRequest = number }
+    , Audit.findings model.slug model.page (GotFindings number)
     )
+
+
+{-| The event stream, which says when what the page shows has changed.
+-}
+subscriptions : Sub Msg
+subscriptions =
+    EventStream.listen StreamUpdated
 
 
 
 -- UPDATE
 
 
-{-| Responses carry the slug and page they're for: one can arrive after the
-user has moved on to another audit, or another page.
--}
 type Msg
-    = GotAudit String (Result Api.Error Audit)
-    | GotFindings String Int (Result Api.Error (Api.Page Finding))
+    = GotAudit Int (Result Api.Error Audit)
+    | GotFindings Int (Result Api.Error (Api.Page Finding))
     | ReloadClicked
+    | StreamUpdated EventStream.Message
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        GotAudit slug result ->
-            if slug == model.slug then
+        GotAudit number result ->
+            if number == model.auditRequest then
                 ( { model | audit = Remote.fromResult result }, Cmd.none )
 
             else
                 ( model, Cmd.none )
 
-        GotFindings slug page result ->
-            if slug == model.slug && page == model.page then
+        GotFindings number result ->
+            if number == model.findingsRequest then
                 ( { model | findings = Remote.fromResult result }, Cmd.none )
 
             else
-                -- For a page that has since been left.
                 ( model, Cmd.none )
 
         ReloadClicked ->
-            init { slug = model.slug, page = model.page }
+            fetch { model | audit = Loading, findings = Loading }
+
+        StreamUpdated (EventStream.Received (Event.AuditRunFinished _ Audit.Completed)) ->
+            fetch model
+
+        StreamUpdated (EventStream.Received (Event.ScanFinished _)) ->
+            fetch model
+
+        StreamUpdated (EventStream.Received Event.Resync) ->
+            fetch model
+
+        StreamUpdated EventStream.Opened ->
+            -- A run may have completed while the stream was closed.
+            fetch model
+
+        StreamUpdated _ ->
+            ( model, Cmd.none )
 
 
 

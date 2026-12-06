@@ -6,14 +6,15 @@
 //! released only once the job has recorded how it ended, so two jobs (a scan
 //! and an audit run, or two of either) can never overlap.
 
+use std::convert::Infallible;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+use tokio::time::MissedTickBehavior;
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tokio_util::task::TaskTracker;
 
 use crate::audits::{self, AuditRun, AuditRunStatus};
@@ -34,12 +35,16 @@ struct Inner {
     context: Context,
     current: Mutex<Option<Running>>,
     tasks: TaskTracker,
-    /// Set once shutdown begins: no job starts after it.
-    stopping: AtomicBool,
+    /// Cancelled once shutdown begins: no job starts after it, and event
+    /// streams end.
+    stopping: CancellationToken,
 }
 
 /// Recorded as a job's error when its task panicked.
 const UNEXPECTED: &str = "it stopped unexpectedly; the server's log has the details";
+
+/// How often a running scan's live state is published.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The job in the slot.
 struct Running {
@@ -100,13 +105,20 @@ impl Jobs {
                 },
                 current: Mutex::new(None),
                 tasks: TaskTracker::new(),
-                stopping: AtomicBool::new(false),
+                stopping: CancellationToken::new(),
             }),
         }
     }
 
     pub fn events(&self) -> &EventBus {
         &self.inner.context.events
+    }
+
+    /// Resolves once shutdown begins. Long-lived responses (event streams)
+    /// end then, since the server waits for every response to finish before
+    /// it exits.
+    pub fn stopping(&self) -> WaitForCancellationFutureOwned {
+        self.inner.stopping.clone().cancelled_owned()
     }
 
     /// Records a scan of `target` and starts it in the background. Returns it
@@ -119,6 +131,7 @@ impl Jobs {
         let context = self.inner.context.clone();
         let db = context.db.clone();
         let recovery = context.clone();
+        let jobs = self.clone();
         self.launch(
             JobId::Scan(scan_id),
             async move {
@@ -128,14 +141,21 @@ impl Jobs {
             },
             move |plan| async move {
                 context.events.publish(Event::ScanStarted { scan_id });
-                run::run(context, plan, cancel, progress).await;
+                // The ticks stop when the scan does, before its end is
+                // published: none comes after it.
+                let status = tokio::select! {
+                    biased;
+                    status = run::run(context, plan, cancel, progress) => status,
+                    never = jobs.publish_progress(scan_id) => match never {},
+                };
+                Event::ScanFinished { scan_id, status }
             },
             async move {
                 run::record_end(&recovery.db, scan_id, ScanStatus::Failed, Some(UNEXPECTED)).await;
-                recovery.events.publish(Event::ScanFinished {
+                Event::ScanFinished {
                     scan_id,
                     status: ScanStatus::Failed,
-                });
+                }
             },
         )
         .await?;
@@ -155,7 +175,7 @@ impl Jobs {
 
         let db = self.inner.context.db.clone();
         let events = self.inner.context.events.clone();
-        let (create_db, recovery_db, recovery_events) = (db.clone(), db.clone(), events.clone());
+        let (create_db, recovery_db) = (db.clone(), db.clone());
         self.launch(
             JobId::AuditRun(id),
             async move {
@@ -165,14 +185,18 @@ impl Jobs {
             },
             move |_| async move {
                 events.publish(Event::AuditRunStarted { audit_run_id: id });
-                audits::run::run(db, events, id, cancel).await;
+                let status = audits::run::run(db, id, cancel).await;
+                Event::AuditRunFinished {
+                    audit_run_id: id,
+                    status,
+                }
             },
             async move {
                 audits::run::record_failure(&recovery_db, id, UNEXPECTED).await;
-                recovery_events.publish(Event::AuditRunFinished {
+                Event::AuditRunFinished {
                     audit_run_id: id,
                     status: AuditRunStatus::Failed,
-                });
+                }
             },
         )
         .await?;
@@ -193,7 +217,7 @@ impl Jobs {
         // Read under the lock: [`Self::begin_shutdown`] sets it before taking
         // the lock, so either this sees it, or shutdown sees this job and
         // stops it.
-        if self.inner.stopping.load(Ordering::Relaxed) {
+        if self.inner.stopping.is_cancelled() {
             return Err(StartError::ShuttingDown);
         }
         match current.as_ref().map(|running| running.job) {
@@ -214,8 +238,13 @@ impl Jobs {
 
     /// Runs the job that has claimed the slot, in a tracked background task:
     /// `create` records it, then `run` runs it until it has recorded how it
-    /// ended, and the slot is freed. If `run` panics, `recover` records that.
-    /// Returns once `create` has finished, with its error if it failed.
+    /// ended, the slot is freed, and the event `run` returns (its end) is
+    /// published. If `run` panics, `recover` records that and returns the
+    /// event instead. Returns once `create` has finished, with its error if it
+    /// failed.
+    ///
+    /// The end is published only once the slot is free, so a listener that
+    /// starts another job as soon as it hears can.
     ///
     /// Recording happens in the background task, so a request that's dropped
     /// while waiting (its client gone, its timeout reached) can't leave the
@@ -231,8 +260,8 @@ impl Jobs {
         T: Send + 'static,
         Create: Future<Output = Result<T, StartError>> + Send + 'static,
         Run: FnOnce(T) -> RunFuture + Send + 'static,
-        RunFuture: Future<Output = ()> + Send + 'static,
-        Recover: Future<Output = ()> + Send + 'static,
+        RunFuture: Future<Output = Event> + Send + 'static,
+        Recover: Future<Output = Event> + Send + 'static,
     {
         let (created, was_created) = oneshot::channel();
         let jobs = self.clone();
@@ -256,10 +285,15 @@ impl Jobs {
 
             // A task of its own, so that if it panics, this one still records
             // the job's end.
-            if let Err(error) = tokio::spawn(run(recorded)).await {
-                tracing::error!(?job, %error, "the job stopped unexpectedly");
-                recover.await;
-            }
+            let end = match tokio::spawn(run(recorded)).await {
+                Ok(end) => end,
+                Err(error) => {
+                    tracing::error!(?job, %error, "the job stopped unexpectedly");
+                    recover.await
+                }
+            };
+            jobs.release(job);
+            jobs.events().publish(end);
         });
 
         match was_created.await {
@@ -313,6 +347,33 @@ impl Jobs {
         Ok(Some(scan))
     }
 
+    /// Publishes scan `id`'s live state every [`PROGRESS_INTERVAL`] while
+    /// anyone listens. Never ends: it's dropped once the scan has.
+    async fn publish_progress(&self, id: ScanId) -> Infallible {
+        let mut ticks = tokio::time::interval(PROGRESS_INTERVAL);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // The first tick is immediate, and the scan has only just started.
+        ticks.tick().await;
+
+        loop {
+            ticks.tick().await;
+            if self.events().listeners() == 0 {
+                continue;
+            }
+
+            match self.scan(id).await {
+                Ok(Some(scan)) if !scan.status.is_finished() => {
+                    self.events().publish(Event::ScanProgress {
+                        scan: Box::new(scan),
+                    });
+                }
+                Ok(_) => {}
+                // Listeners get the next tick, or the scan's end.
+                Err(error) => tracing::warn!(%error, "couldn't read the scan's progress"),
+            }
+        }
+    }
+
     /// The scan that's running, if there is one.
     pub async fn active_scan(&self) -> Result<Option<Scan>, sqlx::Error> {
         let Some(JobId::Scan(id)) = self.lock().as_ref().map(|running| running.job) else {
@@ -347,7 +408,7 @@ impl Jobs {
     /// Refuses new jobs and cancels the running one, without waiting. Called
     /// as soon as the process is asked to stop, while requests still drain.
     pub fn begin_shutdown(&self) {
-        self.inner.stopping.store(true, Ordering::Relaxed);
+        self.inner.stopping.cancel();
         if let Some(running) = &*self.lock() {
             if let Some(progress) = &running.progress {
                 progress.set_cancelling();
@@ -397,5 +458,32 @@ struct Release {
 impl Drop for Release {
     fn drop(&mut self) {
         self.jobs.release(self.job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+
+    /// Whoever hears that a job ended can start another at once: its end is
+    /// published only after its slot is free. On several threads, as the
+    /// server runs, where the listener can wake while the job's task is still
+    /// finishing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_jobs_end_is_published_once_its_slot_is_free() {
+        let jobs = AppState::for_tests().await.jobs;
+        let mut events = jobs.events().subscribe();
+
+        for _ in 0..50 {
+            jobs.start_audit_run().await.unwrap();
+            loop {
+                if let Event::AuditRunFinished { .. } = events.recv().await.unwrap() {
+                    break;
+                }
+            }
+
+            assert!(jobs.lock().is_none(), "the slot is still taken");
+        }
     }
 }

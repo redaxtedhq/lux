@@ -3,20 +3,26 @@ module Page.Audits exposing (Model, Msg, init, subscriptions, update, view)
 {-| Lists the audits with how many files break each, and runs them.
 
 A run happens on the server, as a background job like a scan, and is quick.
-The page follows it by asking every second until it finishes, then fetches
-the audits again for their new counts.
+The page follows it over the event stream, and fetches the audits again for
+their new counts once it has finished, or once a scan has (files may have
+changed since the findings).
 
 -}
 
 import Api
 import Api.Audit as Audit exposing (Audit, Overview, Run)
+import Api.Event as Event
+import EventStream
 import Format
+import Freshness
 import Html exposing (Html, a, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled)
 import Html.Events exposing (onClick)
 import Iso8601
+import Process
 import Remote exposing (Remote(..))
 import Route
+import Task
 import Time
 import Ui.Audit
 import Ui.Button as Button
@@ -35,10 +41,20 @@ type alias Model =
     -- answers the latest, so an older one can't undo a newer one.
     , overviewRequest : Int
 
-    -- The run being followed: one in progress, or one that failed and
-    -- hasn't been dismissed.
+    -- The latest run the page knows of: the one in progress, or the last to
+    -- finish. A failed one is shown, to say why, unless it's dismissed.
     , run : Maybe Run
+    , dismissed : Maybe Audit.RunId
+
+    -- The latest run the event stream said has finished, whether or not it's
+    -- known how: news that it runs is out of date.
+    , ended : Maybe Audit.RunId
     , isStarting : Bool
+
+    -- Counts the times the page has caught up with the server (see
+    -- `catchUp`). Answers about runs asked for before the latest are ignored.
+    , epoch : Int
+    , isRetryScheduled : Bool
 
     -- What went wrong with the last request about runs, if anything.
     , runProblem : Maybe String
@@ -50,13 +66,17 @@ init =
     ( { overview = Loading
       , overviewRequest = 0
       , run = Nothing
+      , dismissed = Nothing
+      , ended = Nothing
       , isStarting = False
+      , epoch = 0
+      , isRetryScheduled = False
       , runProblem = Nothing
       }
       -- The overview comes once the answer about a run in progress is in.
       -- Asked for at the same time, the two could straddle a run's end: the
       -- old counts, and no run to follow to the new ones.
-    , Audit.activeRun GotActiveRun
+    , Audit.activeRun (GotActiveRun 0)
     )
 
 
@@ -71,16 +91,11 @@ fetchOverview model =
     ( { model | overviewRequest = number }, Audit.overview (GotOverview number) )
 
 
-{-| Asks after the run in progress every second. Server-sent events replace
-this later.
+{-| The event stream, which says when what the page shows has changed.
 -}
-subscriptions : Model -> Sub Msg
-subscriptions model =
-    if isRunning model then
-        Time.every 1000 (\_ -> PollTicked)
-
-    else
-        Sub.none
+subscriptions : Sub Msg
+subscriptions =
+    EventStream.listen StreamUpdated
 
 
 
@@ -90,11 +105,13 @@ subscriptions model =
 type Msg
     = GotOverview Int (Result Api.Error Overview)
     | ReloadClicked
-    | GotActiveRun (Result Api.Error (Maybe Run))
+      -- Answers about runs carry the epoch they were asked in (see `catchUp`).
+    | GotActiveRun Int (Result Api.Error (Maybe Run))
     | RunClicked
-    | GotStarted (Result Api.Error Run)
-    | PollTicked
-    | GotRun Audit.RunId (Result Api.Error Run)
+    | GotStarted Int (Result Api.Error Run)
+    | StreamUpdated EventStream.Message
+    | GotRun Int Audit.RunId (Result Api.Error Run)
+    | RetryTicked
     | DismissClicked
 
 
@@ -111,103 +128,231 @@ update msg model =
         ReloadClicked ->
             fetchOverview { model | overview = Loading }
 
-        GotActiveRun (Ok (Just run)) ->
-            case model.run of
-                Nothing ->
-                    fetchOverview { model | run = Just run }
+        GotActiveRun epoch result ->
+            if epoch /= model.epoch then
+                -- From before the stream reopened: the catch-up asked again.
+                ( model, Cmd.none )
 
-                Just _ ->
-                    -- Already following one, which is newer than this answer.
-                    fetchOverview model
+            else
+                let
+                    ( caughtUp, runCmd ) =
+                        case result of
+                            Ok (Just run) ->
+                                adopt run model
 
-        GotActiveRun (Ok Nothing) ->
-            fetchOverview model
+                            Ok Nothing ->
+                                case model.run of
+                                    Just run ->
+                                        if Audit.isRunning run then
+                                            -- It ended unseen: find out how.
+                                            ( model, getRun run.id model )
 
-        GotActiveRun (Err error) ->
-            fetchOverview
-                { model | runProblem = Just ("Couldn't check for a run in progress: " ++ Api.describeError error) }
+                                        else
+                                            ( model, Cmd.none )
+
+                                    Nothing ->
+                                        ( model, Cmd.none )
+
+                            Err error ->
+                                retryLater
+                                    { model | runProblem = Just ("Couldn't check for a run in progress: " ++ Api.describeError error) }
+
+                    ( fetching, overviewCmd ) =
+                        fetchOverview caughtUp
+                in
+                ( fetching, Cmd.batch [ runCmd, overviewCmd ] )
 
         RunClicked ->
             if isRunning model then
                 ( model, Cmd.none )
 
             else
-                ( { model | isStarting = True, run = Nothing, runProblem = Nothing }
-                , Audit.startRun GotStarted
+                ( { model | isStarting = True, runProblem = Nothing }
+                , Audit.startRun (GotStarted model.epoch)
                 )
 
-        GotStarted (Ok run) ->
-            adopt run { model | isStarting = False }
+        GotStarted epoch (Ok run) ->
+            let
+                started =
+                    { model | isStarting = False }
+            in
+            if epoch == model.epoch then
+                adopt run started
 
-        GotStarted (Err error) ->
-            ( { model
-                | isStarting = False
-                , runProblem = Just ("Couldn't run the audits: " ++ Api.describeError error)
-              }
-            , case problemCode error of
+            else
+                -- Asked before the stream reopened, so it may be out of date;
+                -- the catch-up didn't ask about it if it has finished since.
+                ( started, getRun run.id started )
+
+        GotStarted _ (Err error) ->
+            let
+                refused =
+                    { model
+                        | isStarting = False
+                        , runProblem = Just ("Couldn't run the audits: " ++ Api.describeError error)
+                    }
+            in
+            case problemCode error of
                 Just "audit_running" ->
                     -- Started elsewhere: follow that one.
-                    Audit.activeRun GotActiveRun
+                    catchUp refused
 
                 _ ->
-                    Cmd.none
-            )
+                    ( refused, Cmd.none )
 
-        PollTicked ->
-            case model.run of
-                Just run ->
-                    ( model, Audit.getRun run.id (GotRun run.id) )
+        StreamUpdated (EventStream.Received event) ->
+            case event of
+                Event.AuditRunStarted id ->
+                    ( model, getRun id model )
 
-                Nothing ->
+                Event.AuditRunFinished id status ->
+                    let
+                        ended =
+                            { model | ended = Just id }
+                    in
+                    if status == Audit.Completed then
+                        -- Its findings are in, whether or not this run turns
+                        -- out to be the latest the page knows of.
+                        let
+                            ( fetching, overviewCmd ) =
+                                fetchOverview ended
+                        in
+                        ( fetching, Cmd.batch [ overviewCmd, getRun id fetching ] )
+
+                    else
+                        ( ended, getRun id ended )
+
+                Event.ScanFinished _ ->
+                    -- Files may have changed since the findings.
+                    fetchOverview model
+
+                Event.Resync ->
+                    catchUp model
+
+                _ ->
                     ( model, Cmd.none )
 
-        GotRun id (Ok run) ->
-            if isFollowing id model then
-                adopt run { model | runProblem = Nothing }
+        StreamUpdated EventStream.Opened ->
+            catchUp model
 
-            else
-                -- Late: it has already finished.
+        StreamUpdated EventStream.Lost ->
+            ( model, Cmd.none )
+
+        GotRun epoch id result ->
+            if epoch /= model.epoch then
                 ( model, Cmd.none )
 
-        GotRun id (Err error) ->
-            if isFollowing id model then
-                -- Polling goes on, so this clears once the server answers again.
-                ( { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
-                , Cmd.none
-                )
-
             else
-                -- Late: the run has finished, and polling has stopped.
-                ( model, Cmd.none )
+                case result of
+                    Ok run ->
+                        adopt run model
+
+                    Err error ->
+                        if isKnownFinished id model then
+                            ( model, Cmd.none )
+
+                        else
+                            retryLater
+                                { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
+
+        RetryTicked ->
+            catchUp { model | isRetryScheduled = False }
 
         DismissClicked ->
-            ( { model | run = Nothing, runProblem = Nothing }, Cmd.none )
+            -- The run is kept, hidden, so that late news of it is still
+            -- recognized as late.
+            ( { model | dismissed = Maybe.map .id model.run, runProblem = Nothing }, Cmd.none )
 
 
-{-| Takes in the latest news of a run. One that has completed is let go, and
-the audits are fetched again for its counts; one that failed stays, to show
-why.
+getRun : Audit.RunId -> Model -> Cmd Msg
+getRun id model =
+    Audit.getRun id (GotRun model.epoch id)
+
+
+{-| Takes in news of a run, from a response or the event stream, unless it's
+older than what the page knows (see `Freshness`). Once one has completed, the
+audits are fetched again for its counts; one that failed is shown, to say why.
 -}
 adopt : Run -> Model -> ( Model, Cmd Msg )
 adopt run model =
-    case run.status of
-        Audit.Running ->
-            ( { model | run = Just run }, Cmd.none )
+    if not (Freshness.isNewer (Maybe.map asJob model.run) (asJob run)) then
+        ( model, Cmd.none )
 
-        Audit.Completed ->
-            fetchOverview { model | run = Nothing }
+    else if Audit.isRunning run && model.ended == Just run.id then
+        -- Asked before it ended.
+        ( model, Cmd.none )
 
-        Audit.Failed ->
-            ( { model | run = Just run }, Cmd.none )
+    else
+        let
+            news =
+                { model | run = Just run, runProblem = Nothing }
+        in
+        if run.status == Audit.Completed then
+            fetchOverview news
+
+        else
+            ( news, Cmd.none )
 
 
-{-| Run `id` is the one being followed, and is still running.
+asJob : Run -> Freshness.Job Audit.RunId
+asJob run =
+    { id = run.id, startedAt = run.startedAt, isRunning = Audit.isRunning run }
+
+
+{-| Fetches again what may have changed while the event stream was closed:
+the run in progress (which tells whether the one followed has ended), then
+the overview, and the last run heard to have ended if how isn't known yet.
+Answers about runs asked for before this are ignored from now on: this asks
+again, and they may be older than what it learns.
 -}
-isFollowing : Audit.RunId -> Model -> Bool
-isFollowing id model =
+catchUp : Model -> ( Model, Cmd Msg )
+catchUp model =
+    let
+        epoch =
+            model.epoch + 1
+
+        caughtUp =
+            { model | epoch = epoch }
+    in
+    ( caughtUp
+    , Cmd.batch
+        [ Audit.activeRun (GotActiveRun epoch)
+        , case model.ended of
+            Just id ->
+                if isKnownFinished id model then
+                    Cmd.none
+
+                else
+                    getRun id caughtUp
+
+            Nothing ->
+                Cmd.none
+        ]
+    )
+
+
+{-| Catches up again in a few seconds, after a request about runs failed.
+Without it, a run whose end was heard but couldn't be fetched would show as
+running until the stream reopened.
+-}
+retryLater : Model -> ( Model, Cmd Msg )
+retryLater model =
+    if model.isRetryScheduled then
+        ( model, Cmd.none )
+
+    else
+        ( { model | isRetryScheduled = True }
+        , Process.sleep 5000 |> Task.perform (\_ -> RetryTicked)
+        )
+
+
+{-| How run `id` ended is known: news of it can't change what's shown.
+-}
+isKnownFinished : Audit.RunId -> Model -> Bool
+isKnownFinished id model =
     case model.run of
-        Just current ->
-            current.id == id && Audit.isRunning current
+        Just run ->
+            run.id == id && not (Audit.isRunning run)
 
         Nothing ->
             False
@@ -259,7 +404,7 @@ view zone model =
                 text ""
         , case model.run of
             Just run ->
-                if run.status == Audit.Failed then
+                if run.status == Audit.Failed && model.dismissed /= Just run.id then
                     div [ class "mt-8" ]
                         [ Ui.Page.errorBanner
                             ("Couldn't run the audits: " ++ Maybe.withDefault "it failed" run.error ++ ". The findings below are from the last run that completed.")

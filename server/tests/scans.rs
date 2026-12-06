@@ -19,7 +19,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use lux::db;
+use lux::events::Event;
 use lux::probe::Ffprobe;
+use lux::scans::{LibraryScanStatus, ScanStatus};
 use lux::state::AppState;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -518,6 +520,95 @@ async fn test_shutting_down_cancels_the_scan_and_stops_ffprobe() {
     let (_, scan) = harness.get(&format!("/api/scans/{id}")).await;
     assert_eq!(scan["status"], "cancelled", "{scan}");
     assert_all_killed(&pids).await;
+}
+
+/// The bus carries a running scan's milestones, and its live state once a
+/// second while someone listens, and nothing about it after its end.
+#[tokio::test]
+async fn test_a_scan_publishes_its_progress_and_then_its_end() {
+    let harness = Harness::new().await;
+    let library_id = harness.add_library("Movies", "movies").await;
+    harness.write("movies/quick.mkv", "a");
+    harness.write("movies/slow.mkv", "b");
+    let mut events = harness.state.jobs.events().subscribe();
+
+    let id = harness.start(Some(&library_id)).await;
+    harness.hanging_probes(1).await;
+
+    let mut seen = Vec::new();
+    let progress = loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("an event within the interval")
+            .expect("test setup");
+        match event {
+            Event::ScanProgress { scan } => {
+                let files = &scan.libraries[0].files;
+                if files.probed == 1 {
+                    break scan;
+                }
+            }
+            other => seen.push(other),
+        }
+    };
+    assert_eq!(progress.id.to_string(), id);
+    assert_eq!(progress.status, ScanStatus::Running);
+    assert_eq!(progress.libraries[0].status, LibraryScanStatus::Running);
+    assert_eq!(progress.libraries[0].files.found, 2);
+    assert_eq!(progress.libraries[0].files.to_probe, Some(2));
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [
+                Event::ScanStarted { .. },
+                Event::LibraryScanStarted { .. },
+                ..
+            ]
+        ),
+        "{seen:?}"
+    );
+
+    let (status, _) = harness
+        .post(&format!("/api/scans/{id}/cancel"), json!(null))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    harness.wait_until_finished(&id).await;
+
+    let mut ending = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        ending.push(event);
+    }
+    let end = ending
+        .iter()
+        .position(|event| matches!(event, Event::ScanFinished { .. }))
+        .unwrap_or_else(|| panic!("no end in {ending:?}"));
+    assert!(
+        matches!(
+            ending[end],
+            Event::ScanFinished {
+                status: ScanStatus::Cancelled,
+                ..
+            }
+        ),
+        "{ending:?}"
+    );
+    assert!(
+        ending[..end].iter().any(|event| matches!(
+            event,
+            Event::LibraryScanFinished {
+                status: LibraryScanStatus::Cancelled,
+                ..
+            }
+        )),
+        "{ending:?}"
+    );
+    assert_eq!(ending.len(), end + 1, "{ending:?}");
+
+    // A tick's worth later, still nothing.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(events.try_recv().is_err());
+
+    std::fs::remove_file(harness.path("movies/slow.mkv")).expect("test setup");
 }
 
 #[tokio::test]

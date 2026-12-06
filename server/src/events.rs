@@ -1,24 +1,31 @@
 //! What happens in the background that the web app may want to know about.
 //!
-//! Jobs publish their milestones here as they go. Events are hints, not the
+//! Jobs publish their milestones here as they go, and a running scan its live
+//! state once a second ([`Event::ScanProgress`]). Events are hints, not the
 //! record: a listener that sees one fetches the snapshot (such as
 //! `GET /api/scans/{id}`) for the truth, so one that misses some, or connects
-//! late, loses nothing. Progress isn't an event: the snapshot has it live.
+//! late, loses nothing.
 //!
-//! Nothing outside the server listens yet. `GET /api/events` will stream these
-//! to the web app as server-sent events.
+//! `GET /api/events` streams them to the web app as server-sent events, each
+//! one JSON object with a `type` (`"scan_started"`, …).
 
+use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::audits::AuditRunStatus;
 use crate::ids::{AuditRunId, LibraryId, LibraryScanId, ScanId};
-use crate::scans::{LibraryScanStatus, ScanStatus};
+use crate::scans::{LibraryScanStatus, Scan, ScanStatus};
 
 /// A listener that falls this far behind skips ahead, rather than holding up
 /// a scan. Missed events cost it nothing but a refetch.
 const CAPACITY: usize = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum Event {
     ScanStarted {
         scan_id: ScanId,
@@ -34,6 +41,12 @@ pub enum Event {
         library_scan_id: LibraryScanId,
         library_id: LibraryId,
         status: LibraryScanStatus,
+    },
+    /// The running scan as `GET /api/scans/{id}` shows it, with its live
+    /// counts. Published once a second while it runs, and only while someone
+    /// listens. Never after its [`Event::ScanFinished`].
+    ScanProgress {
+        scan: Box<Scan>,
     },
     /// Recorded; another job can start.
     ScanFinished {
@@ -67,6 +80,12 @@ impl EventBus {
     /// Receives the events published from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.0.subscribe()
+    }
+
+    /// How many receivers there are, so work done only for listeners can be
+    /// skipped when there are none.
+    pub fn listeners(&self) -> usize {
+        self.0.receiver_count()
     }
 }
 

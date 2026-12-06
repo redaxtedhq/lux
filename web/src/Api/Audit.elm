@@ -1,7 +1,7 @@
 module Api.Audit exposing
     ( Overview, Audit, Severity(..), Finding
     , Run, RunId, runIdToString, RunStatus(..), isRunning
-    , overviewDecoder, auditDecoder, findingDecoder, runDecoder
+    , overviewDecoder, auditDecoder, findingDecoder, runDecoder, runIdDecoder, runStatusDecoder
     , overview, get, findings, startRun, activeRun, getRun
     )
 
@@ -11,7 +11,7 @@ background job; the findings are the last completed run's.
 
 @docs Overview, Audit, Severity, Finding
 @docs Run, RunId, runIdToString, RunStatus, isRunning
-@docs overviewDecoder, auditDecoder, findingDecoder, runDecoder
+@docs overviewDecoder, auditDecoder, findingDecoder, runDecoder, runIdDecoder, runStatusDecoder
 @docs overview, get, findings, startRun, activeRun, getRun
 
 -}
@@ -143,18 +143,25 @@ findingDecoder =
 runDecoder : Decoder Run
 runDecoder =
     Decode.map5 Run
-        (Decode.field "id" (Decode.map RunId Decode.string))
-        (Decode.field "status"
-            (enum
-                [ ( "running", Running )
-                , ( "completed", Completed )
-                , ( "failed", Failed )
-                ]
-            )
-        )
+        (Decode.field "id" runIdDecoder)
+        (Decode.field "status" runStatusDecoder)
         (Decode.field "error" (Decode.nullable Decode.string))
         (Decode.field "startedAt" Iso8601.decoder)
         (Decode.field "finishedAt" (Decode.nullable Iso8601.decoder))
+
+
+runIdDecoder : Decoder RunId
+runIdDecoder =
+    Decode.map RunId Decode.string
+
+
+runStatusDecoder : Decoder RunStatus
+runStatusDecoder =
+    enum
+        [ ( "running", Running )
+        , ( "completed", Completed )
+        , ( "failed", Failed )
+        ]
 
 
 enum : List ( String, a ) -> Decoder a

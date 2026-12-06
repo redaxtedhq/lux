@@ -39,7 +39,9 @@ pub struct Context {
 }
 
 /// Runs a scan that [`super::create`] recorded, until it's recorded as
-/// finished. Its failures are recorded and logged rather than returned.
+/// finished, and returns how it ended. Its failures are recorded and logged
+/// rather than returned. The coordinator publishes its end, once the job slot
+/// is free.
 pub async fn run(
     context: Context,
     plan: Plan,
@@ -87,10 +89,6 @@ async fn run_libraries(
     record_end(&context.db, plan.id, status, error).await;
 
     tracing::info!(status = status.as_str(), "scan finished");
-    context.events.publish(Event::ScanFinished {
-        scan_id: plan.id,
-        status,
-    });
 
     status
 }

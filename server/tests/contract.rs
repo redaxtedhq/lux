@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use lux::audits::{Audit, AuditRun, AuditRunStatus, Finding, Overview, RULES};
+use lux::events::Event;
+use lux::http::events::{Message, Resync};
 use lux::http::{ApiError, Health};
 use lux::libraries::{Library, LibraryFields};
 use lux::pagination::Page;
@@ -107,6 +109,56 @@ async fn fixtures() -> Vec<Fixture> {
         response("audit-run-running", &running_audit_run()),
         response("audit-run-failed", &failed_audit_run()),
         response("no-active-audit-run", &None::<AuditRun>),
+        event(
+            "event-scan-started",
+            Event::ScanStarted {
+                scan_id: running_scan().id,
+            },
+        ),
+        event(
+            "event-library-scan-started",
+            Event::LibraryScanStarted {
+                scan_id: running_scan().id,
+                library_scan_id: running_scan().libraries[1].id,
+                library_id: running_scan().libraries[1].library_id,
+            },
+        ),
+        event(
+            "event-scan-progress",
+            Event::ScanProgress {
+                scan: Box::new(running_scan()),
+            },
+        ),
+        event(
+            "event-library-scan-finished",
+            Event::LibraryScanFinished {
+                scan_id: finished_scan().id,
+                library_scan_id: finished_scan().libraries[0].id,
+                library_id: finished_scan().libraries[0].library_id,
+                status: LibraryScanStatus::Failed,
+            },
+        ),
+        event(
+            "event-scan-finished",
+            Event::ScanFinished {
+                scan_id: finished_scan().id,
+                status: ScanStatus::Completed,
+            },
+        ),
+        event(
+            "event-audit-run-started",
+            Event::AuditRunStarted {
+                audit_run_id: running_audit_run().id,
+            },
+        ),
+        event(
+            "event-audit-run-finished",
+            Event::AuditRunFinished {
+                audit_run_id: failed_audit_run().id,
+                status: AuditRunStatus::Failed,
+            },
+        ),
+        response("event-resync", &Message::Resync(Resync {})),
         error("error-library-not-found", ApiError::LibraryNotFound).await,
         error("error-scan-running", ApiError::ScanRunning).await,
         error("error-audit-running", ApiError::AuditRunning).await,
@@ -298,6 +350,11 @@ fn response(name: &'static str, value: &impl Serialize) -> Fixture {
         name,
         json: serde_json::to_value(value).expect("serializes"),
     }
+}
+
+/// One message on `GET /api/events`: its `data`, as the stream sends it.
+fn event(name: &'static str, event: Event) -> Fixture {
+    response(name, &Message::Event(event))
 }
 
 /// A request body the web app sends. Rendering it from the type the handler

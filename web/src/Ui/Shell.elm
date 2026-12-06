@@ -5,7 +5,7 @@ running build, and the page content beside it.
 -}
 
 import Api
-import Html exposing (Html, a, div, img, li, main_, nav, span, text, ul)
+import Html exposing (Html, a, div, img, li, main_, nav, p, span, text, ul)
 import Html.Attributes exposing (alt, attribute, class, classList, src)
 import Route exposing (Route)
 import Ui.Icon as Icon exposing (Icon)
@@ -14,6 +14,9 @@ import Ui.Icon as Icon exposing (Icon)
 type alias Config =
     { route : Maybe Route
     , build : Maybe Api.Build
+
+    -- The server can't be reached, so what's shown isn't kept up to date.
+    , isDisconnected : Bool
     }
 
 
@@ -22,8 +25,21 @@ view config content =
     div []
         [ sidebar config
         , main_ [ class "py-10 pl-72" ]
-            [ div [ class "px-8" ] content ]
+            [ div [ class "px-8" ]
+                (if config.isDisconnected then
+                    disconnected :: content
+
+                 else
+                    content
+                )
+            ]
         ]
+
+
+disconnected : Html msg
+disconnected =
+    p [ attribute "role" "status", class "mb-8 rounded-md bg-yellow-50 p-4 text-sm text-yellow-800" ]
+        [ text "Can't reach the Lūx server, so this page isn't being kept up to date. It catches up once the server is back." ]
 
 
 sidebar : Config -> Html msg

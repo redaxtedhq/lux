@@ -10,6 +10,14 @@ module ContractFixtures exposing
     , errorLibraryNotFound
     , errorScanRunning
     , errorValidationFailed
+    , eventAuditRunFinished
+    , eventAuditRunStarted
+    , eventLibraryScanFinished
+    , eventLibraryScanStarted
+    , eventResync
+    , eventScanFinished
+    , eventScanProgress
+    , eventScanStarted
     , health
     , libraries
     , libraryFields
@@ -312,6 +320,137 @@ errorValidationFailed =
     "path": "No directory exists at this path. Is the share mounted?"
   },
   "message": "some fields are invalid"
+}"""
+
+
+eventAuditRunFinished : String
+eventAuditRunFinished =
+    """{
+  "auditRunId": "01938f2c-0000-7000-8000-000000000003",
+  "status": "failed",
+  "type": "audit_run_finished"
+}"""
+
+
+eventAuditRunStarted : String
+eventAuditRunStarted =
+    """{
+  "auditRunId": "01938f2c-0000-7000-8000-000000000002",
+  "type": "audit_run_started"
+}"""
+
+
+eventLibraryScanFinished : String
+eventLibraryScanFinished =
+    """{
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+  "libraryScanId": "01938f2b-0000-7000-8000-000000000021",
+  "scanId": "01938f2b-0000-7000-8000-000000000002",
+  "status": "failed",
+  "type": "library_scan_finished"
+}"""
+
+
+eventLibraryScanStarted : String
+eventLibraryScanStarted =
+    """{
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+  "libraryScanId": "01938f2b-0000-7000-8000-000000000012",
+  "scanId": "01938f2b-0000-7000-8000-000000000001",
+  "type": "library_scan_started"
+}"""
+
+
+eventResync : String
+eventResync =
+    """{
+  "type": "resync"
+}"""
+
+
+eventScanFinished : String
+eventScanFinished =
+    """{
+  "scanId": "01938f2b-0000-7000-8000-000000000002",
+  "status": "completed",
+  "type": "scan_finished"
+}"""
+
+
+eventScanProgress : String
+eventScanProgress =
+    """{
+  "scan": {
+    "error": null,
+    "finishedAt": null,
+    "id": "01938f2b-0000-7000-8000-000000000001",
+    "isCancelling": false,
+    "libraries": [
+      {
+        "error": null,
+        "files": {
+          "failed": 1,
+          "found": 1204,
+          "probed": 13,
+          "removed": 2,
+          "toProbe": 14,
+          "unchanged": 1190
+        },
+        "finishedAt": "2025-12-06T09:12:25.678Z",
+        "id": "01938f2b-0000-7000-8000-000000000011",
+        "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a50",
+        "libraryName": "Anime",
+        "startedAt": "2025-12-06T09:11:40.010Z",
+        "status": "completed"
+      },
+      {
+        "error": null,
+        "files": {
+          "failed": 0,
+          "found": 812,
+          "probed": 5,
+          "removed": 0,
+          "toProbe": 22,
+          "unchanged": 790
+        },
+        "finishedAt": null,
+        "id": "01938f2b-0000-7000-8000-000000000012",
+        "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51",
+        "libraryName": "Movies",
+        "startedAt": "2025-12-06T09:12:25.700Z",
+        "status": "running"
+      },
+      {
+        "error": null,
+        "files": {
+          "failed": 0,
+          "found": 0,
+          "probed": 0,
+          "removed": 0,
+          "toProbe": null,
+          "unchanged": 0
+        },
+        "finishedAt": null,
+        "id": "01938f2b-0000-7000-8000-000000000013",
+        "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+        "libraryName": "TV shows",
+        "startedAt": null,
+        "status": "pending"
+      }
+    ],
+    "libraryId": null,
+    "startedAt": "2025-12-06T09:11:40.000Z",
+    "status": "running"
+  },
+  "type": "scan_progress"
+}"""
+
+
+eventScanStarted : String
+eventScanStarted =
+    """{
+  "scanId": "01938f2b-0000-7000-8000-000000000001",
+  "type": "scan_started"
 }"""
 
 

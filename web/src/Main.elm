@@ -3,6 +3,7 @@ module Main exposing (main)
 import Api
 import Browser
 import Browser.Navigation as Navigation
+import EventStream
 import Html exposing (Html, p, text)
 import Html.Attributes exposing (class)
 import Page.Audit
@@ -41,7 +42,22 @@ type alias Model =
     -- Times are shown in the browser's zone. UTC until it's known, which is
     -- before anything has loaded.
     , zone : Time.Zone
+
+    -- Counts the pages entered. A page's messages carry the visit they
+    -- belong to, and those of an earlier visit are dropped: a response that
+    -- arrives after the user left and came back is for a page that's gone.
+    , visits : Int
+
+    -- Whether the server's event stream is open. Pages listen to it
+    -- themselves; this is for saying when live updates have stopped.
+    , stream : Stream
     }
+
+
+type Stream
+    = Connecting
+    | Open
+    | Lost
 
 
 {-| The current page's own state, for the pages that have any.
@@ -60,13 +76,15 @@ init () url key =
             Route.fromUrl url
 
         ( page, pageCmd ) =
-            initPage route
+            initPage 0 route
     in
     ( { key = key
       , route = route
       , page = page
       , build = Nothing
       , zone = Time.utc
+      , visits = 0
+      , stream = Connecting
       }
     , Cmd.batch
         [ pageCmd
@@ -76,17 +94,17 @@ init () url key =
     )
 
 
-initPage : Maybe Route -> ( Page, Cmd Msg )
-initPage route =
+initPage : Int -> Maybe Route -> ( Page, Cmd Msg )
+initPage visit route =
     case route of
         Just Route.Libraries ->
-            Page.Libraries.init |> wrap Libraries LibrariesMsg
+            Page.Libraries.init |> wrap Libraries (LibrariesMsg visit)
 
         Just Route.Audits ->
-            Page.Audits.init |> wrap Audits AuditsMsg
+            Page.Audits.init |> wrap Audits (AuditsMsg visit)
 
         Just (Route.Audit audit) ->
-            Page.Audit.init audit |> wrap Audit AuditMsg
+            Page.Audit.init audit |> wrap Audit (AuditMsg visit)
 
         _ ->
             ( Static, Cmd.none )
@@ -106,9 +124,11 @@ type Msg
     | UrlChanged Url
     | GotBuild (Result Api.Error Api.Build)
     | GotZone Time.Zone
-    | LibrariesMsg Page.Libraries.Msg
-    | AuditsMsg Page.Audits.Msg
-    | AuditMsg Page.Audit.Msg
+    | StreamUpdated EventStream.Message
+      -- With the visit they belong to.
+    | LibrariesMsg Int Page.Libraries.Msg
+    | AuditsMsg Int Page.Audits.Msg
+    | AuditMsg Int Page.Audit.Msg
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -130,7 +150,7 @@ update msg model =
                     if before.slug == after.slug then
                         -- Another page of the same findings.
                         Page.Audit.goTo after.page page
-                            |> wrap Audit AuditMsg
+                            |> wrap Audit (AuditMsg model.visits)
                             |> Tuple.mapFirst (\audit -> { model | route = route, page = audit })
 
                     else
@@ -152,55 +172,84 @@ update msg model =
         ( GotZone zone, _ ) ->
             ( { model | zone = zone }, Cmd.none )
 
-        ( LibrariesMsg pageMsg, Libraries pageModel ) ->
-            Page.Libraries.update pageMsg pageModel
-                |> wrap Libraries LibrariesMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( StreamUpdated EventStream.Opened, _ ) ->
+            ( { model | stream = Open }, Cmd.none )
 
-        ( AuditsMsg pageMsg, Audits pageModel ) ->
-            Page.Audits.update pageMsg pageModel
-                |> wrap Audits AuditsMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( StreamUpdated EventStream.Lost, _ ) ->
+            ( { model | stream = Lost }, Cmd.none )
 
-        ( AuditMsg pageMsg, Audit pageModel ) ->
-            Page.Audit.update pageMsg pageModel
-                |> wrap Audit AuditMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( StreamUpdated (EventStream.Received _), _ ) ->
+            ( model, Cmd.none )
 
-        ( LibrariesMsg _, _ ) ->
+        ( LibrariesMsg visit pageMsg, Libraries pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Libraries.update pageMsg pageModel
+                    |> wrap Libraries (LibrariesMsg visit)
+                )
+
+        ( AuditsMsg visit pageMsg, Audits pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Audits.update pageMsg pageModel
+                    |> wrap Audits (AuditsMsg visit)
+                )
+
+        ( AuditMsg visit pageMsg, Audit pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Audit.update pageMsg pageModel
+                    |> wrap Audit (AuditMsg visit)
+                )
+
+        ( LibrariesMsg _ _, _ ) ->
             -- A response for a page that has since been left.
             ( model, Cmd.none )
 
-        ( AuditsMsg _, _ ) ->
+        ( AuditsMsg _ _, _ ) ->
             ( model, Cmd.none )
 
-        ( AuditMsg _, _ ) ->
+        ( AuditMsg _ _, _ ) ->
             ( model, Cmd.none )
+
+
+{-| Applies a page's update, if its message is for the current visit.
+-}
+ifCurrent : Int -> Model -> ( Page, Cmd Msg ) -> ( Model, Cmd Msg )
+ifCurrent visit model ( page, cmd ) =
+    if visit == model.visits then
+        ( { model | page = page }, cmd )
+
+    else
+        ( model, Cmd.none )
 
 
 enter : Maybe Route -> Model -> ( Model, Cmd Msg )
 enter route model =
     let
+        visit =
+            model.visits + 1
+
         ( page, cmd ) =
-            initPage route
+            initPage visit route
     in
-    ( { model | route = route, page = page }, cmd )
+    ( { model | route = route, page = page, visits = visit }, cmd )
 
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
-    case model.page of
-        Libraries page ->
-            Sub.map LibrariesMsg (Page.Libraries.subscriptions page)
+    Sub.batch
+        [ EventStream.listen StreamUpdated
+        , case model.page of
+            Libraries _ ->
+                Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions
 
-        Audits page ->
-            Sub.map AuditsMsg (Page.Audits.subscriptions page)
+            Audits _ ->
+                Sub.map (AuditsMsg model.visits) Page.Audits.subscriptions
 
-        Audit _ ->
-            Sub.none
+            Audit _ ->
+                Sub.map (AuditMsg model.visits) Page.Audit.subscriptions
 
-        Static ->
-            Sub.none
+            Static ->
+                Sub.none
+        ]
 
 
 
@@ -214,7 +263,14 @@ view model =
             viewPage model
     in
     { title = title ++ " · Lūx"
-    , body = [ Ui.Shell.view { route = model.route, build = model.build } content ]
+    , body =
+        [ Ui.Shell.view
+            { route = model.route
+            , build = model.build
+            , isDisconnected = model.stream == Lost
+            }
+            content
+        ]
     }
 
 
@@ -222,17 +278,17 @@ viewPage : Model -> ( String, List (Html Msg) )
 viewPage model =
     case ( model.route, model.page ) of
         ( Just Route.Libraries, Libraries page ) ->
-            ( "Libraries", [ Page.Libraries.view model.zone page |> Html.map LibrariesMsg ] )
+            ( "Libraries", [ Page.Libraries.view model.zone page |> Html.map (LibrariesMsg model.visits) ] )
 
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
         ( Just Route.Audits, Audits page ) ->
-            ( "Audits", [ Page.Audits.view model.zone page |> Html.map AuditsMsg ] )
+            ( "Audits", [ Page.Audits.view model.zone page |> Html.map (AuditsMsg model.visits) ] )
 
         ( Just (Route.Audit _), Audit page ) ->
             Page.Audit.view page
-                |> Tuple.mapSecond (\content -> [ Html.map AuditMsg content ])
+                |> Tuple.mapSecond (\content -> [ Html.map (AuditMsg model.visits) content ])
 
         ( Just Route.History, _ ) ->
             placeholder "History"
