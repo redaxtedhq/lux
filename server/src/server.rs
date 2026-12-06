@@ -1,22 +1,33 @@
 //! Process lifecycle: bind, serve, and shut down cleanly.
 
+use std::future::{Future, IntoFuture};
 use std::io;
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::time::Duration;
 
+use axum::Router;
 use tokio::net::TcpListener;
+use tokio::time::Instant;
 
 use crate::config::Config;
 use crate::db::{self, DbError};
+use crate::jobs::Jobs;
 use crate::probe::{Ffprobe, FfprobeUnavailable};
 use crate::state::AppState;
 use crate::timestamp::Timestamp;
 use crate::{COMMIT, VERSION, audits, backup, http, scans};
 
-/// How long a running job gets to stop and record how it ended.
-/// `docker stop` waits ten seconds before SIGKILL, and the HTTP connections
-/// need some of that too.
-const JOB_STOP_GRACE: Duration = Duration::from_secs(5);
+/// From the signal to stop, how long open requests and the running job get to
+/// finish, together: the job is cancelled at once, and a request still open
+/// at the end (a client that stopped sending its body, a backup still being
+/// copied) is dropped. `docker stop` waits ten seconds before SIGKILL; the
+/// rest covers closing the database and `main`'s wait for blocking work.
+const STOP_DEADLINE: Duration = Duration::from_secs(7);
+
+/// How long closing the database (checkpointing the WAL) may take. A close
+/// cut short loses nothing: SQLite replays the WAL at the next start.
+const DB_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 /// Why the server couldn't start or stopped unexpectedly. Each message says what
 /// to do about it.
@@ -103,23 +114,75 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
     let state = AppState::new(db.clone(), ffprobe, config.probe_concurrency);
     let jobs = state.jobs.clone();
 
-    let stopping = jobs.clone();
-    axum::serve(listener, http::router(state))
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            // At once, rather than once requests have drained: ffprobe
-            // stops, and no new job starts.
-            stopping.begin_shutdown();
-        })
-        .await
-        .map_err(StartupError::Serve)?;
-
-    // Waits for the running job to record how it ended.
-    jobs.shutdown(JOB_STOP_GRACE).await;
+    serve_until(
+        listener,
+        http::router(state),
+        &jobs,
+        shutdown_signal(),
+        STOP_DEADLINE,
+    )
+    .await
+    .map_err(StartupError::Serve)?;
 
     // Checkpoints the WAL into the database file and runs `PRAGMA optimize`.
-    db.close().await;
+    // It waits for connections in use, which a dropped request may still hold.
+    if tokio::time::timeout(DB_CLOSE_LIMIT, db.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!("closing the database took too long; it'll be tidied at the next start");
+    }
     tracing::info!("shutdown complete");
+
+    Ok(())
+}
+
+/// Serves `app` until `stop` resolves, then stops the running job at once and
+/// gives open requests and the job `grace`, from `stop`, to finish.
+/// Requests still open then are dropped: the process is about to exit, and
+/// `docker stop` doesn't wait.
+async fn serve_until(
+    listener: TcpListener,
+    app: Router,
+    jobs: &Jobs,
+    stop: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> io::Result<()> {
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+    let stopping = jobs.clone();
+    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = stopped_tx.send(Instant::now() + grace);
+        // At once, rather than once requests have drained: ffprobe stops,
+        // and no new job starts.
+        stopping.begin_shutdown();
+    });
+    let mut serving = pin!(serving.into_future());
+
+    let deadline = tokio::select! {
+        // Only after `stop` (or on an error): requests have drained.
+        result = &mut serving => {
+            result?;
+            None
+        }
+        Ok(deadline) = stopped_rx => Some(deadline),
+    };
+    let deadline = match deadline {
+        Some(deadline) => {
+            if tokio::time::timeout_at(deadline, &mut serving)
+                .await
+                .is_err()
+            {
+                tracing::warn!("requests still open at the deadline to stop were dropped");
+            }
+            deadline
+        }
+        None => Instant::now() + grace,
+    };
+
+    // Waits, until the deadline, for the running job to record how it ended.
+    jobs.shutdown(deadline.saturating_duration_since(Instant::now()))
+        .await;
 
     Ok(())
 }
@@ -160,7 +223,82 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+
     use super::*;
+
+    /// A request that never finishes (here, a body that stops arriving) mustn't
+    /// keep the server from stopping: `docker stop` would kill it.
+    #[tokio::test]
+    async fn test_stopping_drops_requests_still_open_at_the_deadline() {
+        let state = AppState::for_tests().await;
+        let jobs = state.jobs.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let deadline = Duration::from_millis(300);
+
+        let server = tokio::spawn(async move {
+            serve_until(
+                listener,
+                http::router(state),
+                &jobs,
+                async move {
+                    let _ = stop_rx.await;
+                },
+                deadline,
+            )
+            .await
+        });
+
+        let mut stalled = TcpStream::connect(addr).await.unwrap();
+        stalled
+            .write_all(
+                b"POST /api/libraries HTTP/1.1\r\nHost: localhost\r\n\
+                  Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{",
+            )
+            .await
+            .unwrap();
+        // Long enough for the server to be reading the body.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let stopped_at = Instant::now();
+        stop_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("the server should stop despite the open request")
+            .unwrap()
+            .unwrap();
+
+        let took = stopped_at.elapsed();
+        assert!(took >= deadline, "stopped before the deadline: {took:?}");
+        assert!(
+            took < deadline * 3,
+            "stopped long after the deadline: {took:?}"
+        );
+        drop(stalled);
+    }
+
+    #[tokio::test]
+    async fn test_stopping_without_open_requests_is_immediate() {
+        let state = AppState::for_tests().await;
+        let jobs = state.jobs.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+        let stopped_at = Instant::now();
+        serve_until(
+            listener,
+            http::router(state),
+            &jobs,
+            async {},
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert!(stopped_at.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn test_bind_error_names_the_fix() {
