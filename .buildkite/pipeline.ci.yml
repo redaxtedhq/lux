@@ -42,3 +42,13 @@ steps:
       automatic:
         - exit_status: -1
           limit: 2
+
+  # No image: the hosted agent's own, which has Docker.
+  - label: ":docker: Image"
+    command: .buildkite/scripts/image.sh
+    env:
+      LUX_SMOKE_FFMPEG_IMAGE: "${CI_SERVER_IMAGE}"
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 2
