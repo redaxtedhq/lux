@@ -201,9 +201,14 @@ pass "runs as 1000:1000, writes /data, media read-only"
   fail "tini isn't PID 1"
 pass "tini is PID 1"
 
-unwritable_code=0
-unwritable_log="$(docker run --rm --tmpfs /data:uid=0,mode=0755 "$image" 2>&1)" || unwritable_code=$?
-((unwritable_code != 0)) || fail "the server started with a /data it can't write"
+# Detached, so a server that starts anyway fails the test instead of hanging it.
+docker run --detach --name "$other" --tmpfs /data:uid=0,mode=0755 "$image" >/dev/null
+wait_for 30 "the server, with a /data it can't write, to exit" \
+  bash -c "[[ \"\$(docker inspect -f '{{.State.Running}}' $other)\" == false ]]"
+unwritable_code="$(docker inspect -f '{{.State.ExitCode}}' "$other")"
+unwritable_log="$(docker logs "$other" 2>&1)"
+docker rm --force "$other" >/dev/null
+((unwritable_code != 0)) || fail "the server exited 0 with a /data it can't write"
 [[ "$unwritable_log" == *"is writable by uid 1000, gid 1000, which Lūx runs as"* ]] ||
   fail "a /data it can't write isn't explained: $unwritable_log"
 pass "a /data it can't write stops it, naming the user to give it to"
