@@ -450,6 +450,23 @@ date.
   its work or the stream catches up. Its keystrokes and searches are numbered across openings, so an answer from an
   earlier opening can't pass for the current one's.
 
+### Dashboard and History pages
+
+- **The Dashboard** (`/`) shows the totals as tiles (files, size, running time, probe failures), each library's
+  totals and last scan (with why it failed), the files by severity as of the last audit run (and whether files have
+  changed since), the main video and audio as ranked bars, and the ten files probed last. Each bar is a count's share
+  of the files with a main video track, or a main audio one: the sum of the resolutions, or of the audio formats. The
+  web app adds the counts up; which file counts where is the server's. Files, libraries and probe failures link to
+  the media files list, filtered; files link to their pages. Without libraries, it points to the Libraries page.
+  It fetches again when a library's scan, a scan or an audit run finishes, and on catch-up; it doesn't follow a
+  scan's progress, which the Libraries page and History show.
+- **History** (`/history?page=`) lists the scans and audit runs, 50 to a page, newest first: what each covered, its
+  status, when it started and how long it took, each library's part of a scan (as the Libraries page's scan panel
+  shows it, `Ui.Scan.libraries`), and an audit run's findings or error. A running scan's entry follows its
+  `scan_progress` events, taking only newer news (`Freshness`), so a late event can't take a finished scan back to
+  running. A job starting or finishing, a library's scan finishing, or catching up fetches the page again. Running
+  jobs don't show a running time: that would need a clock ticking on the page.
+
 Deferred, with reasons:
 
 - `<lux-copy>`, the shortcut listener and the palette's focus handling were checked in a browser (including
@@ -458,9 +475,9 @@ Deferred, with reasons:
   `Browser.Navigation.Key`. M9's end-to-end tests cover them.
 - Languages are shown as the tags files carry (`eng`, `jpn`). Names would need a table of ISO 639 codes, which
   belongs on the server; nothing has needed it yet.
-- The Dashboard's counts (2160p, Dolby Vision, DTS-HD MA…) won't link to the matching files in M8b: the list would
-  need a filter per value on `GET /api/media-files`. Decided against for now; libraries and failed probes, which
-  the list can filter by, will link.
+- The Dashboard's counts (2160p, Dolby Vision, DTS-HD MA…) don't link to the matching files: the list would need a
+  filter per value on `GET /api/media-files`. Decided against for now; libraries and failed probes, which the list
+  can filter by, link.
 
 ## Changes from the old app
 
@@ -510,6 +527,10 @@ differences.
   are dropped, since they describe a file that has since changed.
 - Tables are STRICT, so SQLite rejects a value of the wrong type instead of storing it.
 - Live progress over SSE replaces polling the dashboard every three seconds.
+- The Dashboard has no Scan button: scans start from the Libraries page, which follows them. It shows what's in the
+  libraries (breakdowns, the audits' findings, the files probed last), which the old one didn't.
+- History has the audit runs beside the scans, each library's part of a scan with its counts, and follows a running
+  scan live; the old page listed scans only, ten to a page, without updating.
 - Library paths may contain any characters; the old app accepted only ASCII letters, digits, spaces and `._-`. A
   trailing or doubled slash is normalized away instead of being an error.
 - Libraries can't nest, library names are unique ignoring case, and an enabled library's directory must exist. The
@@ -537,7 +558,7 @@ One branch and pull request per milestone.
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
 | M8a | Media files in the web app: the list, a file's page, links to files, search palette    | done   |
-| M8b | The rest of the web app: the Dashboard and History pages                               |        |
+| M8b | The rest of the web app: the Dashboard and History pages                               | done   |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
 M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
