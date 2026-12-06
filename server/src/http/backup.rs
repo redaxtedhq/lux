@@ -2,6 +2,7 @@
 //!
 //! A `GET`, so that a plain link downloads it. It's mounted outside the JSON
 //! endpoints' timeout: a large database takes a while to copy and to send.
+//! The download stops when the server begins to stop.
 
 use axum::Router;
 use axum::body::Body;
@@ -9,6 +10,7 @@ use axum::extract::State;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use futures_util::StreamExt;
 use tokio_util::io::ReaderStream;
 
 use super::ApiError;
@@ -24,8 +26,7 @@ pub fn routes() -> Router<AppState> {
 /// UTC). `409 backup_running` while another copy is being made.
 async fn download(State(state): State<AppState>) -> Result<Response, ApiError> {
     let making = state.backups.begin().ok_or(ApiError::BackupRunning)?;
-    let backup = backup::make(&state.db, &making).await?;
-    drop(making);
+    let backup = backup::make(&state.db, making).await?;
 
     let date = Timestamp::now().to_string();
     let name = format!("lux-{}.sqlite", date.get(..10).unwrap_or("backup"));
@@ -40,7 +41,9 @@ async fn download(State(state): State<AppState>) -> Result<Response, ApiError> {
             ),
             (header::CACHE_CONTROL, "no-store".to_owned()),
         ],
-        Body::from_stream(ReaderStream::new(backup.file)),
+        // Cut short when the server begins to stop, which waits for every
+        // response to finish: a slow download would hold it up.
+        Body::from_stream(ReaderStream::new(backup.file).take_until(state.jobs.stopping())),
     )
         .into_response())
 }
@@ -49,7 +52,7 @@ impl From<BackupError> for ApiError {
     fn from(error: BackupError) -> Self {
         match error {
             BackupError::Database(error) => error.into(),
-            BackupError::InMemory | BackupError::Io { .. } => {
+            BackupError::InMemory | BackupError::Stopped | BackupError::Io { .. } => {
                 tracing::error!(%error, "couldn't make a backup");
                 Self::Internal
             }
@@ -95,6 +98,28 @@ mod tests {
             bytes.len().to_string().as_str()
         );
         assert!(bytes.starts_with(b"SQLite format 3\0"));
+    }
+
+    #[tokio::test]
+    async fn test_a_download_stops_when_the_server_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::open(&dir.path().join("lux.db")).await.unwrap();
+        let state = AppState::new(db, Ffprobe::unchecked("9.9.9-test"), 1);
+        state.jobs.begin_shutdown();
+
+        let response = router(state)
+            .oneshot(Request::get("/api/backup").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        let promised: usize = response.headers()[header::CONTENT_LENGTH]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(promised > 0);
+        assert!(bytes.len() < promised, "the body ends early");
     }
 
     #[tokio::test]

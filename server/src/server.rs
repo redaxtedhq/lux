@@ -11,7 +11,7 @@ use crate::db::{self, DbError};
 use crate::probe::{Ffprobe, FfprobeUnavailable};
 use crate::state::AppState;
 use crate::timestamp::Timestamp;
-use crate::{COMMIT, VERSION, audits, http, scans};
+use crate::{COMMIT, VERSION, audits, backup, http, scans};
 
 /// How long a running job gets to stop and record how it ended.
 /// `docker stop` waits ten seconds before SIGKILL, and the HTTP connections
@@ -74,6 +74,12 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
     let interrupted_audit_runs = audits::mark_interrupted(&db, now)
         .await
         .map_err(StartupError::Interrupted)?;
+    // Likewise copies of the database a stopped process was making.
+    match backup::remove_leftovers(&db).await {
+        Ok(0) => {}
+        Ok(removed) => tracing::warn!(removed, "removed unfinished backups left by the last stop"),
+        Err(error) => tracing::warn!(%error, "couldn't look for unfinished backups"),
+    }
     if interrupted_scans + interrupted_audit_runs > 0 {
         tracing::warn!(
             scans = interrupted_scans,
