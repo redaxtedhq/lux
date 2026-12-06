@@ -1,0 +1,3 @@
+# Lux is a private, single-user app. Nothing here is meant for search engines.
+User-agent: *
+Disallow: /
