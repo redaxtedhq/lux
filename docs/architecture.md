@@ -412,6 +412,50 @@ date.
   them, and `Main` saves them.
 - Pages that show what jobs change subscribe to `EventStream`, the ports `main.js` feeds from `GET /api/events`.
   Nothing polls.
+- A page that changes the URL itself (the media files list, the search palette) returns a `Route.Navigation` from its
+  `update`, `Push` or `Replace`, and `Main`, which holds the navigation key, goes there. `Main` hands the new URL
+  back to the page (`Page.MediaFiles.changed`), and only then does the page fetch, so the URL is always what's
+  shown. Keeping navigation out of the pages keeps their logic testable without `Main`.
+- Sizes, durations and rates are formatted in the browser (`Format`), in decimal units (1 GB is 10⁹ bytes), with
+  the number format's separators. Counts and labels come from the server.
+
+### Media files pages
+
+- **The list** (`/media`, in the sidebar) is by name, or best match first with `?q=`, narrowed by `?library=` and
+  `?probeFailed=true|false`, 50 to a page (`?page=`). All of it is in the URL, so Back returns to the previous
+  view. A filter or page is a new history entry. Typing a search adds one entry when the search starts (300 ms
+  after the last keystroke, or on Enter), and replaces it as the search is refined, so Back doesn't step through
+  each word. The page tells its own navigations from Back by remembering the query it asked for: the search box
+  is left alone when the URL becomes that one (the user may be typing on), and shows the URL's search otherwise.
+  What's shown stays, dimmed, until the next answer, and only the latest request's answer is taken.
+- **A file's page** (`/media/{id}`) shows its summary, the audits it breaks (as of the last completed run, from
+  `GET /api/audits`), each video track, the audio and subtitle tracks as tables, and ffprobe's report. The report
+  is fetched only when it's opened, and shown as ffprobe wrote it; "Open as JSON" opens the endpoint in a tab, and
+  Copy goes through `<lux-copy>` in `main.js`, which falls back to `execCommand("copy")` where
+  `navigator.clipboard` doesn't exist: on plain HTTP, which is how a NAS is often reached. An unknown or malformed
+  id is "File not found".
+- Both fetch again when a library's part of a scan or a scan finishes (files are probed and removed), and the
+  file's page when an audit run completes. The list doesn't follow `scan_progress`: a long scan's new files appear
+  as each library's part finishes.
+- **Audit findings link to their files**, and a file's page links its library to the list, filtered to it.
+- **The search palette** (`SearchPalette`) opens over any page with ⌘K (Ctrl K elsewhere), `/` outside a text
+  field, or the sidebar's Search button. `main.js` catches the keys, so the browser doesn't act on them too, and
+  ignores them while a modal is open. It searches `GET /api/media-files?q=` 200 ms after the last keystroke, shows
+  eight results with their library and main video and audio, and links to the list for the rest. The arrow keys
+  choose a result (stopping at the ends), Enter opens it, Escape closes the palette, and so does any change of URL,
+  which covers clicks on its links. A blank search asks for nothing.
+
+Deferred, with reasons:
+
+- `<lux-copy>`, the shortcut listener and the palette's focus handling were checked in a browser (including
+  `navigator.clipboard` removed, as on plain HTTP), not by automated tests: there's no JavaScript test runner. Nor
+  are `Main`'s parts (closing the palette on a URL change, handing the list its new URL): `Main` needs a
+  `Browser.Navigation.Key`. M9's end-to-end tests cover them.
+- Languages are shown as the tags files carry (`eng`, `jpn`). Names would need a table of ISO 639 codes, which
+  belongs on the server; nothing has needed it yet.
+- The Dashboard's counts (2160p, Dolby Vision, DTS-HD MA…) won't link to the matching files in M8b: the list would
+  need a filter per value on `GET /api/media-files`. Decided against for now; libraries and failed probes, which
+  the list can filter by, will link.
 
 ## Changes from the old app
 
@@ -466,6 +510,13 @@ differences.
 - Libraries can't nest, library names are unique ignoring case, and an enabled library's directory must exist. The
   old app checked none of these.
 - Libraries are listed by name, not by when they were added.
+- There's a media files page, with search, filters and paging. The old app had only the palette.
+- The search palette shows eight results, best match first, with their library and formats, and links to the
+  rest; the old app showed up to 50 names, most recently probed first. It searches from the first character (the
+  old app waited for two).
+- A file's page shows the audits it breaks and its library by name, every track's derived values beside the raw
+  ones, and the ffprobe report in a section that can be closed, copied or opened as JSON (the old app's dialog
+  couldn't be closed, and lost the report's line breaks).
 
 ## Roadmap
 
@@ -480,7 +531,7 @@ One branch and pull request per milestone.
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
-| M8a | Media files in the web app: the list, a file's page, links to files, search palette    |        |
+| M8a | Media files in the web app: the list, a file's page, links to files, search palette    | done   |
 | M8b | The rest of the web app: the Dashboard and History pages                               |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
