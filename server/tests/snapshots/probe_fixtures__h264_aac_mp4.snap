@@ -1,0 +1,63 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mp4",
+  "durationMs": 5759,
+  "bitRateBps": 3956841,
+  "sizeBytes": 2848208,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1920,
+      "height": 1080,
+      "bitDepth": 8,
+      "frameRate": 30.0,
+      "bitRateBps": 3857402,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": null,
+      "colorSpace": null,
+      "colorTransfer": null,
+      "dolbyVision": null,
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "aac",
+      "profile": "LC",
+      "format": "aac",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 44100,
+      "bitRateBps": 127998,
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": []
+}

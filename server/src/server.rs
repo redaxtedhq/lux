@@ -6,12 +6,17 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
+use crate::probe::{Ffprobe, FfprobeUnavailable};
+use crate::state::AppState;
 use crate::{COMMIT, VERSION, http};
 
 /// Why the server couldn't start or stopped unexpectedly. Each message says what
 /// to do about it.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
+    #[error(transparent)]
+    Ffprobe(#[from] FfprobeUnavailable),
+
     #[error(
         "could not listen on {addr}: {source}. Is another process using the port? Set LUX_PORT to change it"
     )]
@@ -27,6 +32,13 @@ pub enum StartupError {
 
 /// Runs the server until it receives SIGINT or SIGTERM.
 pub async fn run(config: Config) -> Result<(), StartupError> {
+    let ffprobe = Ffprobe::detect(&config.ffprobe_path, config.probe_timeout).await?;
+    tracing::info!(
+        version = ffprobe.version(),
+        path = %config.ffprobe_path.display(),
+        "found ffprobe"
+    );
+
     let listener = TcpListener::bind(config.listen_addr)
         .await
         .map_err(|source| StartupError::Bind {
@@ -41,7 +53,7 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         config.listen_addr
     );
 
-    axum::serve(listener, http::router())
+    axum::serve(listener, http::router(AppState::new(ffprobe)))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(StartupError::Serve)?;

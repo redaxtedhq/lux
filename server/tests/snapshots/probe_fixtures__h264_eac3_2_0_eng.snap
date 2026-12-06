@@ -1,0 +1,94 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 6656192,
+  "bitRateBps": 12709174,
+  "sizeBytes": 10574338308,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1920,
+      "height": 1040,
+      "bitDepth": 8,
+      "frameRate": 24.0,
+      "bitRateBps": 12482864,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": "bt709",
+      "colorSpace": "bt709",
+      "colorTransfer": "bt709",
+      "dolbyVision": null,
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 48000,
+      "bitRateBps": 224000,
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 2,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "SDH",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 3,
+      "codec": "subrip",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

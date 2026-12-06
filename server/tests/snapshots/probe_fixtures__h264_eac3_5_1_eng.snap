@@ -1,0 +1,153 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 13995296,
+  "bitRateBps": 21456866,
+  "sizeBytes": 37536900051,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1480,
+      "height": 1080,
+      "bitDepth": 8,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": 20047323,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": null,
+      "colorSpace": null,
+      "colorTransfer": null,
+      "dolbyVision": null,
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 1024000,
+      "language": "eng",
+      "title": "English",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 2,
+      "codec": "ac3",
+      "profile": null,
+      "format": "ac3",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 48000,
+      "bitRateBps": 192000,
+      "language": "eng",
+      "title": "Commentary by film historian Rudy Behlmer",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 3,
+      "codec": "ac3",
+      "profile": null,
+      "format": "ac3",
+      "immersive": null,
+      "channels": 1,
+      "channelLayout": "mono",
+      "sampleRateHz": 48000,
+      "bitRateBps": 192000,
+      "language": "eng",
+      "title": "Original soundtrack",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 4,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "English",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 5,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "English SDH",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 6,
+      "codec": "subrip",
+      "language": "rum",
+      "title": "Romanian",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

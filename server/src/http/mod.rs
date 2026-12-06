@@ -21,6 +21,8 @@ use tower_http::trace::TraceLayer;
 
 pub use error::ApiError;
 
+use crate::state::AppState;
+
 /// Backstop for an API request that never completes. Nothing should come close
 /// to this: every endpoint reads or writes a local SQLite file, and long-running
 /// work (scans, audits) runs as a background job.
@@ -30,11 +32,11 @@ const API_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
 
 /// The whole application, ready to serve.
-pub fn router() -> Router {
-    with_middleware(routes())
+pub fn router(state: AppState) -> Router {
+    with_middleware(routes(state))
 }
 
-fn routes() -> Router {
+fn routes(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::show))
         // Applies to JSON endpoints only. Streaming responses (server events,
@@ -44,7 +46,10 @@ fn routes() -> Router {
             API_TIMEOUT,
         ));
 
-    Router::new().nest("/api", api).fallback(fallback)
+    Router::new()
+        .nest("/api", api)
+        .fallback(fallback)
+        .with_state(state)
 }
 
 /// Unmatched API paths get a JSON 404. Everything else belongs to the web app.
@@ -115,6 +120,10 @@ mod tests {
 
     use super::*;
 
+    fn app() -> Router {
+        router(AppState::for_tests())
+    }
+
     async fn send(app: Router, request: Request<Body>) -> Response {
         app.oneshot(request).await.expect("router is infallible")
     }
@@ -131,18 +140,22 @@ mod tests {
 
     #[tokio::test]
     async fn test_health_reports_the_build() {
-        let response = send(router(), get("/api/health")).await;
+        let response = send(app(), get("/api/health")).await;
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             json_body(response).await,
-            serde_json::json!({ "version": crate::VERSION, "commit": crate::COMMIT })
+            serde_json::json!({
+                "version": crate::VERSION,
+                "commit": crate::COMMIT,
+                "ffprobeVersion": "9.9.9-test",
+            })
         );
     }
 
     #[tokio::test]
     async fn test_every_response_carries_a_request_id() {
-        let response = send(router(), get("/api/health")).await;
+        let response = send(app(), get("/api/health")).await;
 
         let id = response.headers().get("x-request-id").unwrap();
 
@@ -158,7 +171,7 @@ mod tests {
             HeaderValue::from_static("forged id=1 level=ERROR"),
         );
 
-        let response = send(router(), request).await;
+        let response = send(app(), request).await;
 
         assert_ne!(
             response.headers()["x-request-id"],
@@ -169,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn test_unknown_api_routes_are_json_404s() {
         for uri in ["/api", "/api/", "/api/nope", "/api/health/extra"] {
-            let response = send(router(), get(uri)).await;
+            let response = send(app(), get(uri)).await;
 
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
             assert_eq!(

@@ -31,6 +31,7 @@
                 # Server
                 bacon
                 cargo
+                cargo-insta
                 clippy
                 rust-analyzer
                 rustc

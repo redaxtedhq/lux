@@ -1,0 +1,145 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 5527583,
+  "bitRateBps": 18977626,
+  "sizeBytes": 13112550610,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1800,
+      "height": 1080,
+      "bitDepth": 8,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": null,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": null,
+      "colorSpace": "bt709",
+      "colorTransfer": null,
+      "dolbyVision": null,
+      "language": "eng",
+      "title": "x264 r2184 L4.1 @ 18002 kbps (2-pass)",
+      "disposition": {
+        "default": true,
+        "forced": true,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "ac3",
+      "profile": null,
+      "format": "ac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 640000,
+      "language": "eng",
+      "title": "Dolby Digital 5.1 @ 640 kbps",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 2,
+      "codec": "ac3",
+      "profile": null,
+      "format": "ac3",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 48000,
+      "bitRateBps": 192000,
+      "language": "eng",
+      "title": "Dolby Digital 2.0 @ 192 kbps",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 3,
+      "codec": "aac",
+      "profile": "HE-AAC",
+      "format": "aac",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 48000,
+      "bitRateBps": null,
+      "language": "eng",
+      "title": "Commentary with Directors Terry Gilliam & Terry Jones (HE-AAC 2.0 @ Q=0.25)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 4,
+      "codec": "aac",
+      "profile": "HE-AAC",
+      "format": "aac",
+      "immersive": null,
+      "channels": 2,
+      "channelLayout": "stereo",
+      "sampleRateHz": 48000,
+      "bitRateBps": null,
+      "language": "eng",
+      "title": "Commentary with John Cleese, Eric Idle & Michael Palin (HE-AAC 2.0 @ Q=0.25)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 5,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "English (SRT)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

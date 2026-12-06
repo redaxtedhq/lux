@@ -26,15 +26,18 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 
 ## Layout
 
-- `server/src/`: the Rust crate (`lux`). `http/` holds routing, middleware, error responses and asset serving.
-- `server/tests/fixtures/`: test data for the server.
+- `server/src/`: the Rust crate (`lux`). `http/` holds routing, middleware, error responses and asset serving;
+  `probe/` runs ffprobe and parses its report (`PARSER_VERSION` must be bumped when parsing rules change).
+- `server/tests/`: integration tests. `fixtures/ffprobe/` holds real ffprobe reports; `snapshots/` holds `insta`
+  snapshots, reviewed with `cargo insta review`.
 - `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm`, `Ui/` (shared view code).
 - `web/tests/`: elm-test suites. `web/review/`: elm-review configuration.
 - `docs/`: architecture and decisions.
 - `.buildkite/`: CI on Buildkite hosted agents. A bootstrap step builds the images in `images/` (tagged by content
   hash, so they rebuild only when their Dockerfile changes), then uploads `pipeline.ci.yml`: a server job and a web
   job, each running a script from `scripts/` that calls the `just` recipes. Tool versions in the images must match
-  the flake.
+  the flake. To reproduce a failure on Apple silicon, build the image for `linux/arm64`: amd64
+  emulation can hide failures (a missing program can look like one that ran and exited 127).
 
 ## Commands
 

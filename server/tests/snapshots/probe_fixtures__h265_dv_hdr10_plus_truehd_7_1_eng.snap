@@ -1,0 +1,663 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 7588320,
+  "bitRateBps": 17671650,
+  "sizeBytes": 16762267223,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "hevc",
+      "profile": "Main 10",
+      "width": 3840,
+      "height": 2160,
+      "bitDepth": 10,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": 12662408,
+      "pixelFormat": "yuv420p10le",
+      "colorPrimaries": "bt2020",
+      "colorSpace": "bt2020nc",
+      "colorTransfer": "smpte2084",
+      "dolbyVision": {
+        "profile": 8,
+        "level": 6,
+        "compatibilityId": 1,
+        "hasRpu": true,
+        "hasEnhancementLayer": false,
+        "hasBaseLayer": true
+      },
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "truehd",
+      "profile": null,
+      "format": "true_hd",
+      "immersive": null,
+      "channels": 8,
+      "channelLayout": null,
+      "sampleRateHz": 48000,
+      "bitRateBps": 4229808,
+      "language": "jpn",
+      "title": "TrueHD Atmos 7.1",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 2,
+      "codec": "eac3",
+      "profile": "Dolby Digital Plus + Dolby Atmos",
+      "format": "eac3",
+      "immersive": "dolby_atmos",
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 768000,
+      "language": "jpn",
+      "title": "EAC3 Atmos 5.1 @ 768 kbps",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 3,
+      "codec": "subrip",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 4,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "Forced",
+      "disposition": {
+        "default": false,
+        "forced": true,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 5,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "SDH",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": true,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 6,
+      "codec": "subrip",
+      "language": "ara",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 7,
+      "codec": "subrip",
+      "language": "cze",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 8,
+      "codec": "subrip",
+      "language": "dan",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 9,
+      "codec": "subrip",
+      "language": "ger",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 10,
+      "codec": "subrip",
+      "language": "gre",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 11,
+      "codec": "subrip",
+      "language": "spa",
+      "title": "Latin American",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 12,
+      "codec": "subrip",
+      "language": "spa",
+      "title": "Latin American (SDH)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": true,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 13,
+      "codec": "subrip",
+      "language": "spa",
+      "title": "European",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 14,
+      "codec": "subrip",
+      "language": "fin",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 15,
+      "codec": "subrip",
+      "language": "fil",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 16,
+      "codec": "subrip",
+      "language": "fre",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 17,
+      "codec": "subrip",
+      "language": "heb",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 18,
+      "codec": "subrip",
+      "language": "hrv",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 19,
+      "codec": "subrip",
+      "language": "hun",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 20,
+      "codec": "subrip",
+      "language": "ind",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 21,
+      "codec": "subrip",
+      "language": "ita",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 22,
+      "codec": "subrip",
+      "language": "jpn",
+      "title": "SDH",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": true,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 23,
+      "codec": "subrip",
+      "language": "jpn",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 24,
+      "codec": "subrip",
+      "language": "kor",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 25,
+      "codec": "subrip",
+      "language": "may",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 26,
+      "codec": "subrip",
+      "language": "nob",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 27,
+      "codec": "subrip",
+      "language": "dut",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 28,
+      "codec": "subrip",
+      "language": "pol",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 29,
+      "codec": "subrip",
+      "language": "por",
+      "title": "European",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 30,
+      "codec": "subrip",
+      "language": "por",
+      "title": "Brazilian (SDH)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": true,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 31,
+      "codec": "subrip",
+      "language": "por",
+      "title": "Brazilian",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 32,
+      "codec": "subrip",
+      "language": "rum",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 33,
+      "codec": "subrip",
+      "language": "rus",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 34,
+      "codec": "subrip",
+      "language": "swe",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 35,
+      "codec": "subrip",
+      "language": "tha",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 36,
+      "codec": "subrip",
+      "language": "tur",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 37,
+      "codec": "subrip",
+      "language": "ukr",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 38,
+      "codec": "subrip",
+      "language": "vie",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 39,
+      "codec": "subrip",
+      "language": "chi",
+      "title": "Simplified",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 40,
+      "codec": "subrip",
+      "language": "chi",
+      "title": "Traditional",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 9370736,
+  "bitRateBps": 28757871,
+  "sizeBytes": 33685302565,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "hevc",
+      "profile": "Main 10",
+      "width": 3840,
+      "height": 1604,
+      "bitDepth": 10,
+      "frameRate": 24.0,
+      "bitRateBps": 23357415,
+      "pixelFormat": "yuv420p10le",
+      "colorPrimaries": "bt2020",
+      "colorSpace": "bt2020nc",
+      "colorTransfer": "smpte2084",
+      "dolbyVision": {
+        "profile": 8,
+        "level": 6,
+        "compatibilityId": 1,
+        "hasRpu": true,
+        "hasEnhancementLayer": false,
+        "hasBaseLayer": true
+      },
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "dts",
+      "profile": "DTS-HD MA",
+      "format": "dts_hd_ma",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 3852100,
+      "language": "kor",
+      "title": "DTS-HD MA 5.1",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 2,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 1536000,
+      "language": "kor",
+      "title": "EAC3 5.1 @ 1536 kbps",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 3,
+      "codec": "subrip",
+      "language": "eng",
+      "title": "English (Forced)",
+      "disposition": {
+        "default": true,
+        "forced": true,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 4,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}
