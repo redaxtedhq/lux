@@ -11,6 +11,7 @@ customElements.define(
     connectedCallback() {
       const dialog = this.querySelector(":scope > dialog");
       if (!dialog || dialog.open) return;
+
       this.returnFocusTo = document.activeElement;
       dialog.showModal();
     }
@@ -47,13 +48,16 @@ customElements.define(
         this.textContent = "";
         return;
       }
+
       const timeZone = knownZone(this.getAttribute("time-zone"));
+
       this.textContent = formatTime(time, {
         withTime: this.getAttribute("format") === "date-time",
         dateFormat: this.getAttribute("date-format"),
         timeFormat: this.getAttribute("time-format"),
         timeZone,
       });
+
       this.title = new Intl.DateTimeFormat("en-US", {
         dateStyle: "full",
         timeStyle: "long",
@@ -81,11 +85,14 @@ customElements.define(
 
     onClick = async (event) => {
       if (!event.target.closest("button")) return;
+
       const source = document.getElementById(this.getAttribute("for"));
       const copied = source ? await copyText(source.textContent) : false;
+
       delete this.dataset.copied;
       delete this.dataset.failed;
       this.dataset[copied ? "copied" : "failed"] = "";
+
       clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         delete this.dataset.copied;
@@ -107,14 +114,17 @@ async function copyText(text) {
       // Denied: try the old way.
     }
   }
+
   const focused = document.activeElement;
   const area = document.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
   area.style.position = "fixed";
   area.style.opacity = "0";
+
   document.body.append(area);
   area.select();
+
   try {
     return document.execCommand("copy");
   } catch {
@@ -129,6 +139,7 @@ async function copyText(text) {
 // browser's own.
 function knownZone(zone) {
   if (!zone) return undefined;
+
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: zone });
     return zone;
@@ -141,6 +152,7 @@ function knownZone(zone) {
 // ("2026-12-06 14:05" without the comma).
 function formatTime(time, { withTime, dateFormat, timeFormat, timeZone }) {
   const twelveHour = timeFormat === "twelve_hour";
+
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone,
@@ -161,11 +173,13 @@ function formatTime(time, { withTime, dateFormat, timeFormat, timeZone }) {
       : dateFormat === "day_month_year"
         ? `${parts.day} ${parts.month} ${parts.year}`
         : `${parts.month} ${parts.day}, ${parts.year}`;
+
   if (!withTime) return date;
 
   const clock = twelveHour
     ? `${parts.hour}:${parts.minute} ${parts.dayPeriod}`
     : `${parts.hour}:${parts.minute}`;
+
   return dateFormat === "year_month_day" ? `${date} ${clock}` : `${date}, ${clock}`;
 }
 
@@ -173,6 +187,7 @@ numberRequests();
 
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
 const app = Elm.Main.init({ flags: { ...timeZones(), searchShortcut: isApple ? "⌘K" : "Ctrl K" } });
+
 followEvents(app.ports);
 listenForSearch(app.ports);
 
@@ -182,6 +197,7 @@ function timeZones() {
   const known =
     typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   const zones = new Set([...known, "UTC", browserTimeZone]);
+
   return { timeZones: [...zones].sort(), browserTimeZone };
 }
 
@@ -200,13 +216,17 @@ function followEvents(ports) {
 
   const open = () => {
     const source = new EventSource("/api/events");
+
     source.addEventListener("open", () => {
       wait = shortestWait;
       ports.eventStreamChanged.send(true);
     });
+
     source.addEventListener("message", (event) => ports.serverEvent.send(event.data));
+
     source.addEventListener("error", () => {
       ports.eventStreamChanged.send(false);
+
       if (source.readyState === EventSource.CLOSED) {
         setTimeout(open, wait);
         wait = Math.min(wait * 2, longestWait);
@@ -226,6 +246,7 @@ function listenForSearch(ports) {
 
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || event.repeat) return;
+
     const modifier = isApple ? event.metaKey : event.ctrlKey;
     const isPalette =
       modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
@@ -236,8 +257,10 @@ function listenForSearch(ports) {
       !event.altKey &&
       !isTyping(event.target);
     if (!isPalette && !isSlash) return;
+
     // Not over another modal (a library's form), nor over the palette itself.
     if (document.querySelector("dialog[open]")) return;
+
     event.preventDefault();
     ports.searchShortcutPressed.send(null);
   });
@@ -259,9 +282,11 @@ function isTyping(target) {
 function numberRequests() {
   const send = XMLHttpRequest.prototype.send;
   let sent = 0;
+
   XMLHttpRequest.prototype.send = function (body) {
     sent += 1;
     this.setRequestHeader("x-lux-request", String(sent));
+
     return send.call(this, body);
   };
 }

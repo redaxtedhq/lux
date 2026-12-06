@@ -29,11 +29,14 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
     const render = (attributes) => {
       const element = document.createElement("lux-time");
       for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+
       document.body.append(element);
       const result = { text: element.textContent, title: element.title };
       element.remove();
+
       return result;
     };
+
     const time = (datetime, attributes) =>
       render({
         datetime,
@@ -103,8 +106,10 @@ test("an answer to a save made on the Settings page still counts once the page i
 }) => {
   let answer;
   const answered = new Promise((resolve) => (answer = resolve));
+
   await page.route("**/api/preferences", async (route) => {
     if (route.request().method() === "PUT") await answered;
+
     await route.continue();
   });
 
@@ -126,8 +131,10 @@ test("the preferences read at startup don't undo a save that's made before they 
   let release;
   const released = new Promise((resolve) => (release = resolve));
   let reads = 0;
+
   await page.route("**/api/preferences", async (route) => {
     if (route.request().method() !== "GET" || reads++ > 0) return route.continue();
+
     const stale = await route.fetch();
     await released;
     await route.fulfill({ response: stale });
@@ -146,6 +153,7 @@ test("the preferences read at startup don't undo a save that's made before they 
   );
   release();
   await finished;
+
   // Two frames, for Elm to take the answer and draw.
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),

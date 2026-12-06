@@ -27,10 +27,12 @@ test("the Search button opens the palette, with the search box focused; Escape c
   await expect(button).toHaveAccessibleName(
     process.platform === "darwin" ? "Search ⌘K" : "Search Ctrl K",
   );
+
   await button.focus();
   await page.keyboard.press("Enter");
 
   await expect(searchBox(page)).toBeFocused();
+
   await page.keyboard.press("Escape");
   await expect(palette(page)).toBeHidden();
   // Focus goes back to what had it.
@@ -105,6 +107,7 @@ test("a search with no match says so", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+k");
   await expect(searchBox(page)).toBeFocused();
   await page.keyboard.type("zzz");
+
   await expect(palette(page).getByText("No files match “zzz”.")).toBeVisible();
 });
 

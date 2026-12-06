@@ -29,10 +29,12 @@ export const test = base.extend({
   // oxlint-disable-next-line no-empty-pattern
   lux: async ({}, use, testInfo) => {
     const lux = await Lux.start();
+
     try {
       await use(lux);
     } finally {
       let code;
+
       try {
         code = await lux.stop();
         await testInfo.attach("server log", { body: lux.log(), contentType: "text/plain" });
@@ -40,6 +42,7 @@ export const test = base.extend({
       } finally {
         lux.remove();
       }
+
       // SIGTERM is how `docker stop` asks; the server should stop cleanly, and
       // within the ten seconds `docker stop` gives it.
       expect(code, "the server's exit code after SIGTERM").toBe(0);
@@ -57,6 +60,7 @@ class Lux {
     const gate = path.join(dir, "gate");
     const ffprobe = path.join(dir, "ffprobe");
     const probes = path.join(dir, "probes.log");
+
     // Written whole and closed before the server is spawned, so it can't be
     // "busy" when executed.
     writeFileSync(
@@ -90,6 +94,7 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
+
     const output = [];
     const exited = new Promise((resolve) =>
       child.on("exit", (code, signal) => resolve(code ?? signal)),
@@ -100,25 +105,31 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
       const timer = setTimeout(() => reject(failure("didn't start within 10 seconds")), 10_000);
       const failure = (why) =>
         new Error(`the Lūx server (${binary}) ${why}. Its output:\n${output.join("")}`);
+
       const read = (chunk) => {
         output.push(chunk.toString());
+
         // Only once the whole address is in: output arrives in chunks, and a
         // chunk can end partway through the port.
         const match = started
           ? null
           : output.join("").match(/listening on (http:\/\/[\d.]+:\d+)\s/);
+
         if (match) {
           started = true;
           clearTimeout(timer);
           resolve(match[1]);
         }
       };
+
       child.stdout.on("data", read);
       child.stderr.on("data", read);
+
       child.on("error", (error) => {
         clearTimeout(timer);
         reject(failure(`couldn't be started: ${error.message}. Run \`just build\` first`));
       });
+
       exited.then((code) => {
         clearTimeout(timer);
         reject(failure(`exited (${code})`));
@@ -134,6 +145,7 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
         child.kill("SIGKILL");
         await exited;
       }
+
       rmSync(dir, { recursive: true, force: true });
       throw error;
     }
@@ -163,11 +175,13 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
   directory(name, files = {}) {
     const directory = path.join(this.dir, "libraries", name);
     mkdirSync(directory, { recursive: true });
+
     for (const [file, content] of Object.entries(files)) {
       const filePath = path.join(directory, file);
       mkdirSync(path.dirname(filePath), { recursive: true });
       writeFileSync(filePath, content);
     }
+
     return directory;
   }
 
@@ -183,22 +197,27 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
   /** Scans one library, or all, and waits for the scan to finish. */
   async scan(library = null) {
     const scan = await this.api("POST", "/api/scans", { libraryId: library?.id ?? null });
+
     return this.until(`/api/scans/${scan.id}`, (current) => current.status !== "running");
   }
 
   /** Runs the audits and waits for the run to finish. */
   async runAudits() {
     const run = await this.api("POST", "/api/audit-runs");
+
     return this.until(`/api/audit-runs/${run.id}`, (current) => current.status !== "running");
   }
 
   async until(resource, done) {
     const deadline = Date.now() + 10_000;
+
     for (;;) {
       const current = await this.api("GET", resource);
       if (done(current)) return current;
+
       if (Date.now() > deadline)
         throw new Error(`${resource} didn't finish: ${JSON.stringify(current)}`);
+
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
@@ -209,8 +228,10 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+
     const text = await response.text();
     if (!response.ok) throw new Error(`${method} ${resource}: ${response.status} ${text}`);
+
     return text ? JSON.parse(text) : null;
   }
 
@@ -220,11 +241,14 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
    */
   async stop() {
     if (this.child.exitCode !== null || this.child.signalCode !== null) return this.exited;
+
     this.child.kill("SIGTERM");
+
     let timer;
     const late = new Promise((resolve) => (timer = setTimeout(() => resolve(true), 10_000)));
     if (await Promise.race([this.exited.then(() => false), late])) this.child.kill("SIGKILL");
     clearTimeout(timer);
+
     return this.exited;
   }
 
