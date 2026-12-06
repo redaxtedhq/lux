@@ -1,0 +1,41 @@
+# Lūx
+
+Insight into the media files in your libraries. Lūx probes each file with `ffprobe` and shows what's inside: codecs,
+HDR formats, audio tracks and languages, and the files that break the rules you care about.
+
+It's a single binary with the web app built in, meant to run on a NAS next to your media. It never modifies your
+files.
+
+> [!NOTE]
+> Lūx is mid-rewrite (Rust + Elm). See [`docs/architecture.md`](docs/architecture.md) for the design and roadmap.
+
+## Development
+
+Everything you need comes from the Nix flake. With [direnv](https://direnv.net):
+
+```sh
+cp .envrc.example .envrc && direnv allow
+just setup   # install web dependencies
+just dev     # server + web app on http://localhost:5173
+```
+
+Without direnv, run `nix develop` first. `just` lists every command.
+
+## Configuration
+
+Environment variables, read at startup. Invalid values stop the server with a message naming the variable.
+
+| Variable   | Default         | Meaning                                                                      |
+| ---------- | --------------- | ---------------------------------------------------------------------------- |
+| `LUX_HOST` | `127.0.0.1`     | IP address to listen on. Use `0.0.0.0` in a container.                       |
+| `LUX_PORT` | `8040`          | Port to listen on.                                                           |
+| `LUX_LOG`  | `warn,lux=info` | Log filter in [`tracing` syntax][filter], e.g. `lux=debug,tower_http=debug`. |
+
+[filter]: https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html
+
+## Building
+
+```sh
+just build                # target/release/lux, with the web app embedded
+./target/release/lux
+```
