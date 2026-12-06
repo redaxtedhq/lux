@@ -1,0 +1,79 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 8890336,
+  "bitRateBps": 17703829,
+  "sizeBytes": 19674123892,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1920,
+      "height": 804,
+      "bitDepth": 8,
+      "frameRate": 24.0,
+      "bitRateBps": 17061762,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": null,
+      "colorSpace": null,
+      "colorTransfer": null,
+      "dolbyVision": null,
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "ac3",
+      "profile": null,
+      "format": "ac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 640000,
+      "language": "kor",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 2,
+      "codec": "subrip",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

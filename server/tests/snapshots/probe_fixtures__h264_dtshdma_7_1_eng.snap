@@ -1,0 +1,131 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 6032080,
+  "bitRateBps": 19687104,
+  "sizeBytes": 14844273705,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "h264",
+      "profile": "High",
+      "width": 1920,
+      "height": 1080,
+      "bitDepth": 8,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": 12849203,
+      "pixelFormat": "yuv420p",
+      "colorPrimaries": "bt709",
+      "colorSpace": "bt709",
+      "colorTransfer": null,
+      "dolbyVision": null,
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "dts",
+      "profile": "DTS-HD MA",
+      "format": "dts_hd_ma",
+      "immersive": null,
+      "channels": 8,
+      "channelLayout": "7.1",
+      "sampleRateHz": 48000,
+      "bitRateBps": 5273959,
+      "language": "eng",
+      "title": "DTS-HD MA 7.1",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 2,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 1536000,
+      "language": "eng",
+      "title": "EAC3 5.1 @ 1536 kbps",
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 3,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 4,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 5,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "spa",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

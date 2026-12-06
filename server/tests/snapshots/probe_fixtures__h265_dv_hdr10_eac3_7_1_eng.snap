@@ -1,0 +1,206 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 10256960,
+  "bitRateBps": 18859169,
+  "sizeBytes": 24179718579,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "hevc",
+      "profile": "Main 10",
+      "width": 3840,
+      "height": 1600,
+      "bitDepth": 10,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": null,
+      "pixelFormat": "yuv420p10le",
+      "colorPrimaries": "bt2020",
+      "colorSpace": "bt2020nc",
+      "colorTransfer": "smpte2084",
+      "dolbyVision": {
+        "profile": 8,
+        "level": 6,
+        "compatibilityId": 1,
+        "hasRpu": true,
+        "hasEnhancementLayer": false,
+        "hasBaseLayer": true
+      },
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 8,
+      "channelLayout": "7.1",
+      "sampleRateHz": 48000,
+      "bitRateBps": 768000,
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 2,
+      "codec": "subrip",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 3,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": "English",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 4,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": "English (SDH)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": true,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 5,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "chi",
+      "title": "Chinese (Traditional)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 6,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "dut",
+      "title": "Dutch",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 7,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "fre",
+      "title": "French (Parisian)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 8,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "ger",
+      "title": "German",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 9,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "jpn",
+      "title": "Japanese",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 10,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "spa",
+      "title": "Spanish (Latin American)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

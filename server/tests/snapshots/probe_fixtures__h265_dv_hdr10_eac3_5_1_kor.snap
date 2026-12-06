@@ -1,0 +1,101 @@
+---
+source: server/tests/probe_fixtures.rs
+expression: fixture(name)
+---
+{
+  "container": "mkv",
+  "durationMs": 8054880,
+  "bitRateBps": 20705803,
+  "sizeBytes": 20847845156,
+  "videoStreams": [
+    {
+      "index": 0,
+      "codec": "hevc",
+      "profile": "Main 10",
+      "width": 3840,
+      "height": 2072,
+      "bitDepth": 10,
+      "frameRate": 23.976023976023978,
+      "bitRateBps": null,
+      "pixelFormat": "yuv420p10le",
+      "colorPrimaries": "bt2020",
+      "colorSpace": "bt2020nc",
+      "colorTransfer": "smpte2084",
+      "dolbyVision": {
+        "profile": 8,
+        "level": 6,
+        "compatibilityId": 1,
+        "hasRpu": true,
+        "hasEnhancementLayer": false,
+        "hasBaseLayer": true
+      },
+      "language": null,
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "audioStreams": [
+    {
+      "index": 1,
+      "codec": "eac3",
+      "profile": null,
+      "format": "eac3",
+      "immersive": null,
+      "channels": 6,
+      "channelLayout": "5.1(side)",
+      "sampleRateHz": 48000,
+      "bitRateBps": 640000,
+      "language": "kor",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ],
+  "subtitleStreams": [
+    {
+      "index": 2,
+      "codec": "hdmv_pgs_subtitle",
+      "language": "eng",
+      "title": null,
+      "disposition": {
+        "default": true,
+        "forced": true,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    },
+    {
+      "index": 3,
+      "codec": "ass",
+      "language": "eng",
+      "title": "English (UTF)",
+      "disposition": {
+        "default": false,
+        "forced": false,
+        "hearingImpaired": false,
+        "visualImpaired": false,
+        "captions": false,
+        "dub": false,
+        "original": false
+      }
+    }
+  ]
+}

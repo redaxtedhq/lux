@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod http;
+pub mod probe;
 pub mod server;
 pub mod telemetry;
 
