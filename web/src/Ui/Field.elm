@@ -4,7 +4,7 @@ module Ui.Field exposing (select, switch, text)
 -}
 
 import Html exposing (Html, button, div, label, option, p, span)
-import Html.Attributes exposing (attribute, class, classList, for, id, placeholder, selected, type_, value)
+import Html.Attributes exposing (attribute, class, classList, disabled, for, id, placeholder, selected, type_, value)
 import Html.Events exposing (onClick, onInput)
 
 
@@ -122,6 +122,7 @@ select :
     , options : List ( String, String )
     , help : Maybe String
     , error : Maybe String
+    , disabled : Bool
     , onChange : String -> msg
     }
     -> Html msg
@@ -136,6 +137,7 @@ select config =
             [ Html.select
                 [ id config.id
                 , value config.value
+                , disabled config.disabled
                 , onInput config.onChange
                 , attribute "aria-describedby" describedBy
                 , attribute "aria-invalid"
@@ -145,7 +147,7 @@ select config =
                      else
                         "true"
                     )
-                , class "block w-full rounded-md bg-white py-1.5 pr-8 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 focus:outline-2 focus:-outline-offset-2 sm:text-sm/6"
+                , class "block w-full rounded-md bg-white py-1.5 pr-8 pl-3 disabled:opacity-50 text-base text-gray-900 outline-1 -outline-offset-1 focus:outline-2 focus:-outline-offset-2 sm:text-sm/6"
                 , classList
                     [ ( "outline-gray-300 focus:outline-indigo-600", config.error == Nothing )
                     , ( "outline-red-300 focus:outline-red-600", config.error /= Nothing )

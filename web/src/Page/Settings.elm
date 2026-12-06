@@ -1,11 +1,13 @@
-module Page.Settings exposing (Model, Msg, Zones, init, update, view)
+module Page.Settings exposing (Model, Msg, Zones, init, saved, update, view)
 
 {-| Settings: how dates, times and numbers are shown, and a backup of the
 database.
 
 The page loads the preferences itself rather than trusting `Main`'s copy,
 which may still be the defaults, so saving can't overwrite what the server
-has with them. Once saved, they go back to `Main`, which formats with them.
+has with them. `Main` does the saving, so that the answer reaches it even if
+the user has left the page by then, and hands the answer back with `saved`.
+The form can't be changed while a save is on its way.
 
 -}
 
@@ -80,10 +82,10 @@ type Msg
     | ReloadClicked
     | Changed Preferences
     | SaveClicked
-    | GotSaved (Result Api.Error Preferences)
 
 
-{-| The preferences, when they've just been saved.
+{-| `Just` the preferences to save, for `Main` to save, and then to pass the
+answer to `saved`.
 -}
 update : Msg -> Model -> ( Model, Cmd Msg, Maybe Preferences )
 update msg model =
@@ -104,23 +106,35 @@ update msg model =
             ( { model | saved = Loading }, Preferences.get GotPreferences, Nothing )
 
         Changed form ->
-            ( { model | form = form, outcome = Nothing }, Cmd.none, Nothing )
+            if model.saving then
+                ( model, Cmd.none, Nothing )
+
+            else
+                ( { model | form = form, outcome = Nothing }, Cmd.none, Nothing )
 
         SaveClicked ->
             if model.saving then
                 ( model, Cmd.none, Nothing )
 
             else
-                ( { model | saving = True, outcome = Nothing }, Preferences.save model.form GotSaved, Nothing )
+                ( { model | saving = True, outcome = Nothing }, Cmd.none, Just model.form )
 
-        GotSaved (Ok saved) ->
-            ( { model | saving = False, saved = Loaded saved, form = saved, outcome = Just (Ok ()) }
-            , Cmd.none
-            , Just saved
-            )
 
-        GotSaved (Err error) ->
-            ( { model | saving = False, outcome = Just (Err error) }, Cmd.none, Nothing )
+{-| The answer to the save this page asked for. Ignored unless one is on its
+way: an answer for an earlier visit to the page isn't this form's.
+-}
+saved : Result Api.Error Preferences -> Model -> Model
+saved result model =
+    if not model.saving then
+        model
+
+    else
+        case result of
+            Ok preferences ->
+                { model | saving = False, saved = Loaded preferences, form = preferences, outcome = Just (Ok ()) }
+
+            Err error ->
+                { model | saving = False, outcome = Just (Err error) }
 
 
 
@@ -167,12 +181,12 @@ viewPreferences model =
                     [ Button.view Button.Secondary [ onClick ReloadClicked ] "Try again" ]
                 ]
 
-        Loaded saved ->
-            viewForm model saved
+        Loaded stored ->
+            viewForm model stored
 
 
 viewForm : Model -> Preferences -> Html Msg
-viewForm model saved =
+viewForm model stored =
     let
         current =
             model.form
@@ -192,6 +206,7 @@ viewForm model saved =
             , value = Preferences.dateFormatToString current.dateFormat
             , options = List.map (\format -> ( Preferences.dateFormatToString format, dateExample format )) Preferences.dateFormats
             , help = Nothing
+            , disabled = model.saving
             , error = Nothing
             , onChange = \value -> Changed { current | dateFormat = pick Preferences.dateFormatToString Preferences.dateFormats current.dateFormat value }
             }
@@ -201,6 +216,7 @@ viewForm model saved =
             , value = Preferences.timeFormatToString current.timeFormat
             , options = List.map (\format -> ( Preferences.timeFormatToString format, timeExample format )) Preferences.timeFormats
             , help = Nothing
+            , disabled = model.saving
             , error = Nothing
             , onChange = \value -> Changed { current | timeFormat = pick Preferences.timeFormatToString Preferences.timeFormats current.timeFormat value }
             }
@@ -210,6 +226,7 @@ viewForm model saved =
             , value = Preferences.numberFormatToString current.numberFormat
             , options = List.map (\format -> ( Preferences.numberFormatToString format, numberExample format )) Preferences.numberFormats
             , help = Nothing
+            , disabled = model.saving
             , error = Nothing
             , onChange = \value -> Changed { current | numberFormat = pick Preferences.numberFormatToString Preferences.numberFormats current.numberFormat value }
             }
@@ -219,6 +236,7 @@ viewForm model saved =
             , value = Maybe.withDefault "" current.timeZone
             , options = ( "", "This browser's (" ++ model.zones.browser ++ ")" ) :: List.map (\zone -> ( zone, zone )) (zoneChoices model.zones current)
             , help = Nothing
+            , disabled = model.saving
             , error = Dict.get "timeZone" fieldErrors
             , onChange =
                 \value ->
@@ -254,7 +272,7 @@ viewForm model saved =
                 text ""
         , div [ class "flex items-center gap-x-4" ]
             [ Button.view Button.Primary
-                [ type_ "submit", disabled (model.saving || current == saved) ]
+                [ type_ "submit", disabled (model.saving || current == stored) ]
                 (if model.saving then
                     "Saving…"
 

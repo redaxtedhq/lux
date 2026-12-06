@@ -48,6 +48,10 @@ type alias Model =
     , preferences : Preferences
     , zones : Page.Settings.Zones
 
+    -- Counts the saves of the preferences. Only the latest one's answer is
+    -- taken, and once there's been one, the startup read is stale.
+    , preferenceSaves : Int
+
     -- Counts the pages entered. A page's messages carry the visit they
     -- belong to, and those of an earlier visit are dropped: a response that
     -- arrives after the user left and came back is for a page that's gone.
@@ -94,6 +98,7 @@ init flags url key =
       , build = Nothing
       , preferences = Preferences.defaults
       , zones = zones
+      , preferenceSaves = 0
       , visits = 0
       , stream = Connecting
       }
@@ -145,6 +150,8 @@ type Msg
     | UrlChanged Url
     | GotBuild (Result Api.Error Api.Build)
     | GotPreferences (Result Api.Error Preferences)
+      -- With the save they answer.
+    | PreferencesSaved Int (Result Api.Error Preferences)
     | StreamUpdated EventStream.Message
       -- With the visit they belong to.
     | LibrariesMsg Int Page.Libraries.Msg
@@ -193,7 +200,31 @@ update msg model =
 
         ( GotPreferences result, _ ) ->
             -- Without them, the defaults stand; the Settings page says why.
-            ( { model | preferences = Result.withDefault model.preferences result }, Cmd.none )
+            -- A save since has the newer ones.
+            if model.preferenceSaves == 0 then
+                ( { model | preferences = Result.withDefault model.preferences result }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        ( PreferencesSaved save result, _ ) ->
+            if save /= model.preferenceSaves then
+                -- A later save's answer decides.
+                ( model, Cmd.none )
+
+            else
+                ( { model
+                    | preferences = Result.withDefault model.preferences result
+                    , page =
+                        case model.page of
+                            Settings page ->
+                                Settings (Page.Settings.saved result page)
+
+                            other ->
+                                other
+                  }
+                , Cmd.none
+                )
 
         ( StreamUpdated EventStream.Opened, _ ) ->
             ( { model | stream = Open }, Cmd.none )
@@ -223,13 +254,29 @@ update msg model =
                 )
 
         ( SettingsMsg visit pageMsg, Settings pageModel ) ->
-            let
-                ( page, cmd, saved ) =
-                    Page.Settings.update pageMsg pageModel
-            in
-            ifCurrent visit
-                { model | preferences = Maybe.withDefault model.preferences saved }
-                ( Settings page, Cmd.map (SettingsMsg visit) cmd )
+            if visit /= model.visits then
+                ( model, Cmd.none )
+
+            else
+                let
+                    ( page, cmd, toSave ) =
+                        Page.Settings.update pageMsg pageModel
+
+                    pageCmd =
+                        Cmd.map (SettingsMsg visit) cmd
+                in
+                case toSave of
+                    Just preferences ->
+                        let
+                            save =
+                                model.preferenceSaves + 1
+                        in
+                        ( { model | page = Settings page, preferenceSaves = save }
+                        , Cmd.batch [ pageCmd, Preferences.save preferences (PreferencesSaved save) ]
+                        )
+
+                    Nothing ->
+                        ( { model | page = Settings page }, pageCmd )
 
         ( LibrariesMsg _ _, _ ) ->
             -- A response for a page that has since been left.
