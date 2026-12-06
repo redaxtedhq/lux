@@ -182,4 +182,4 @@ just docker-smoke   # build it, then scan generated media in it and stop it mid-
 ```
 
 [`AGENTS.md`](AGENTS.md) is the contributor's guide, and [`docs/architecture.md`](docs/architecture.md) holds the
-design, the decisions behind it and the roadmap.
+design and the decisions behind it.

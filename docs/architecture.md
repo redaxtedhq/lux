@@ -242,8 +242,8 @@ the stream tables, and files whose probe failed have none, so they break no audi
 
 Deferred, with reasons:
 
-- Findings name the file, not the track that broke the rule: the file's page (M8) shows its tracks.
-- Audits are fixed, thresholds included. Making them settings was considered for M7 and declined: findings mean the
+- Findings name the file, not the track that broke the rule: the file's page shows its tracks.
+- Audits are fixed, thresholds included. Making them settings was considered and declined: findings mean the
   same thing everywhere, and nothing has asked for it yet.
 
 An audit's page fetches the audit and a page of its findings separately, and takes a response only if it answers
@@ -650,7 +650,7 @@ Deliberate differences, so a comparison between the two doesn't flag them as bug
   primaries.
 - ffprobe's version is read once at startup and stamped on every probe, instead of being requested on each run.
 
-A field-by-field comparison of the old parser and the new one over the ten fixtures (M2) found no other
+A field-by-field comparison of the old parser and the new one over the ten fixtures found no other
 differences.
 
 - File sizes are native 64-bit integers, not text.
@@ -677,34 +677,3 @@ differences.
 - A file's page shows the audits it breaks and its library by name, every track's derived values beside the raw
   ones, and the ffprobe report in a section that can be closed, copied or opened as JSON (the old app's dialog
   couldn't be closed, and lost the report's line breaks).
-
-## Roadmap
-
-One branch and pull request per milestone.
-
-| #   | Milestone                                                                              | Status |
-| --- | -------------------------------------------------------------------------------------- | ------ |
-| M1  | Skeleton: server, web app, embedded assets, dev loop, tooling                          | done   |
-| M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
-| M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
-| M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
-| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
-| M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
-| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
-| M8a | Media files in the web app: the list, a file's page, links to files, search palette    | done   |
-| M8b | The rest of the web app: the Dashboard and History pages                               | done   |
-| M9a | End-to-end tests: Playwright against the release binary, in CI                         | done   |
-| M9b | Docker image, README for running it                                                    | done   |
-
-M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
-search, history, the dashboard, preferences with the Settings page, and backup. The web app has decoders for media
-files, history and the dashboard, checked against the contract; their requests come with their pages in M8.
-
-M8 ships as two pull requests too. M8a: the media files list (its own entry in the sidebar), a file's page with its
-tracks, findings and raw ffprobe report, links to files from the audits' findings, and the search palette. M8b: the
-Dashboard and History pages, which link into M8a's.
-
-M9 ships as two pull requests as well. M9a: the end-to-end tests, and the server bugs they found. M9b: the Docker
-image, its smoke test in CI, and a README for running Lūx (see "Deployment").
-
-[^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".

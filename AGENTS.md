@@ -6,8 +6,8 @@ Lūx probes the media files in your libraries with `ffprobe`, stores the metadat
 app: library overviews, audits (files that break a rule), and per-file detail. It's single-user and runs on a NAS.
 It is not a media server, player or transcoder.
 
-Read `docs/architecture.md` before changing behavior: it lists the decisions, the invariants, the API conventions
-and the roadmap.
+Read `docs/architecture.md` before changing behavior: it lists the decisions, the invariants, the API conventions,
+and what's deferred and why.
 
 Stack: a Rust server (axum, tokio, sqlx/SQLite) that serves a JSON API and embeds the web app, which is written in
 Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake (`direnv allow`, or `nix develop`).
@@ -94,7 +94,7 @@ Add or update tests for changed behavior: end-to-end tests for what only a brows
 ports in `main.js`, `Main`'s wiring, flows across pages). They set up through the API and check what the pages show,
 and wait on conditions, never on time: a file whose content says `gated` holds its probe until the test calls
 `lux.openGate()`. For code changes run `just check`, `just lint` and the relevant tests; `just ci` (which includes
-the end-to-end tests) before declaring a milestone done, and `just docker-smoke` when the change could affect the
+the end-to-end tests) before opening a pull request, and `just docker-smoke` when the change could affect the
 image (the Dockerfile, startup, shutdown, configuration, probing). Report what ran and what didn't; don't imply tests passed if they
 weren't run.
 
@@ -109,4 +109,4 @@ weren't run.
 ## Git
 
 Conventional commits (`feat(server): …`, `fix(web): …`, `chore(repo): …`). One branch and pull request per
-milestone. Commits are GPG-signed. Don't push or open pull requests unless asked.
+change. Commits are GPG-signed. Don't push or open pull requests unless asked.
