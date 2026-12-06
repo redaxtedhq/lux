@@ -167,6 +167,14 @@ image_ffprobe="$(docker exec "$container" ffprobe -version | head -n 1 | cut -d 
   fail "LUX_FFPROBE_PATH isn't the image's ffprobe"
 pass "serving on $base, with the image's ffprobe $ffprobe_version"
 
+page="$(api GET /libraries)"
+assets="$(grep -o '/assets/[^"]*' <<<"$page" || true)"
+[[ -n "$assets" ]] || fail "the web app's page names no assets: $page"
+for asset in $assets; do
+  api GET "$asset" >/dev/null || fail "the web app's $asset isn't served"
+done
+pass "the web app is embedded ($(wc -w <<<"$assets" | tr -d ' ') assets)"
+
 [[ "$(docker exec "$container" id -u)" != 0 ]] || fail "the server runs as root"
 [[ "$(docker exec "$container" id -u):$(docker exec "$container" id -g)" == 1000:1000 ]] ||
   fail "the server doesn't run as 1000:1000"
