@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tower::ServiceBuilder;
@@ -63,6 +63,7 @@ fn routes(state: AppState) -> Router {
             StatusCode::SERVICE_UNAVAILABLE,
             API_TIMEOUT,
         ))
+        .layer(axum::middleware::map_response(no_store))
         .merge(events::routes())
         .merge(backup::routes())
         // Last, so it covers every route.
@@ -72,6 +73,18 @@ fn routes(state: AppState) -> Router {
         .nest("/api", api)
         .fallback(fallback)
         .with_state(state)
+}
+
+/// Marks a JSON answer as not to be stored: it's live data, and a browser
+/// that reuses an earlier answer for the same URL (WebKit can, for a request
+/// identical to one just made) would show a job as running after it has
+/// finished.
+async fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn method_not_allowed(method: Method) -> ApiError {
@@ -214,6 +227,20 @@ mod tests {
             assert_eq!(
                 json_body(response).await["code"],
                 "route_not_found",
+                "{uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_json_answers_are_not_stored() {
+        for uri in ["/api/health", "/api/libraries", "/api/audit-runs/active"] {
+            let response = send(app().await, get(uri)).await;
+
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "no-store",
                 "{uri}"
             );
         }
