@@ -3,6 +3,7 @@ module Main exposing (main)
 import Api
 import Browser
 import Browser.Navigation as Navigation
+import EventStream
 import Html exposing (Html, p, text)
 import Html.Attributes exposing (class)
 import Page.Audit
@@ -41,7 +42,21 @@ type alias Model =
     -- Times are shown in the browser's zone. UTC until it's known, which is
     -- before anything has loaded.
     , zone : Time.Zone
+
+    -- Counts the pages entered, so a page can tell its own responses from
+    -- those of an earlier visit to the same address.
+    , visits : Int
+
+    -- Whether the server's event stream is open. Pages listen to it
+    -- themselves; this is for saying when live updates have stopped.
+    , stream : Stream
     }
+
+
+type Stream
+    = Connecting
+    | Open
+    | Lost
 
 
 {-| The current page's own state, for the pages that have any.
@@ -60,13 +75,15 @@ init () url key =
             Route.fromUrl url
 
         ( page, pageCmd ) =
-            initPage route
+            initPage 0 route
     in
     ( { key = key
       , route = route
       , page = page
       , build = Nothing
       , zone = Time.utc
+      , visits = 0
+      , stream = Connecting
       }
     , Cmd.batch
         [ pageCmd
@@ -76,8 +93,8 @@ init () url key =
     )
 
 
-initPage : Maybe Route -> ( Page, Cmd Msg )
-initPage route =
+initPage : Int -> Maybe Route -> ( Page, Cmd Msg )
+initPage visit route =
     case route of
         Just Route.Libraries ->
             Page.Libraries.init |> wrap Libraries LibrariesMsg
@@ -86,7 +103,7 @@ initPage route =
             Page.Audits.init |> wrap Audits AuditsMsg
 
         Just (Route.Audit audit) ->
-            Page.Audit.init audit |> wrap Audit AuditMsg
+            Page.Audit.init visit audit |> wrap Audit AuditMsg
 
         _ ->
             ( Static, Cmd.none )
@@ -106,6 +123,7 @@ type Msg
     | UrlChanged Url
     | GotBuild (Result Api.Error Api.Build)
     | GotZone Time.Zone
+    | StreamUpdated EventStream.Message
     | LibrariesMsg Page.Libraries.Msg
     | AuditsMsg Page.Audits.Msg
     | AuditMsg Page.Audit.Msg
@@ -152,6 +170,15 @@ update msg model =
         ( GotZone zone, _ ) ->
             ( { model | zone = zone }, Cmd.none )
 
+        ( StreamUpdated EventStream.Opened, _ ) ->
+            ( { model | stream = Open }, Cmd.none )
+
+        ( StreamUpdated EventStream.Lost, _ ) ->
+            ( { model | stream = Lost }, Cmd.none )
+
+        ( StreamUpdated (EventStream.Received _), _ ) ->
+            ( model, Cmd.none )
+
         ( LibrariesMsg pageMsg, Libraries pageModel ) ->
             Page.Libraries.update pageMsg pageModel
                 |> wrap Libraries LibrariesMsg
@@ -181,26 +208,32 @@ update msg model =
 enter : Maybe Route -> Model -> ( Model, Cmd Msg )
 enter route model =
     let
+        visit =
+            model.visits + 1
+
         ( page, cmd ) =
-            initPage route
+            initPage visit route
     in
-    ( { model | route = route, page = page }, cmd )
+    ( { model | route = route, page = page, visits = visit }, cmd )
 
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
-    case model.page of
-        Libraries page ->
-            Sub.map LibrariesMsg (Page.Libraries.subscriptions page)
+    Sub.batch
+        [ EventStream.listen StreamUpdated
+        , case model.page of
+            Libraries _ ->
+                Sub.map LibrariesMsg Page.Libraries.subscriptions
 
-        Audits page ->
-            Sub.map AuditsMsg (Page.Audits.subscriptions page)
+            Audits _ ->
+                Sub.map AuditsMsg Page.Audits.subscriptions
 
-        Audit _ ->
-            Sub.none
+            Audit _ ->
+                Sub.map AuditMsg Page.Audit.subscriptions
 
-        Static ->
-            Sub.none
+            Static ->
+                Sub.none
+        ]
 
 
 
@@ -214,7 +247,14 @@ view model =
             viewPage model
     in
     { title = title ++ " · Lūx"
-    , body = [ Ui.Shell.view { route = model.route, build = model.build } content ]
+    , body =
+        [ Ui.Shell.view
+            { route = model.route
+            , build = model.build
+            , isDisconnected = model.stream == Lost
+            }
+            content
+        ]
     }
 
 

@@ -3,13 +3,16 @@ module Page.Audits exposing (Model, Msg, init, subscriptions, update, view)
 {-| Lists the audits with how many files break each, and runs them.
 
 A run happens on the server, as a background job like a scan, and is quick.
-The page follows it by asking every second until it finishes, then fetches
-the audits again for their new counts.
+The page follows it over the event stream, and fetches the audits again for
+their new counts once it has finished, or once a scan has (files may have
+changed since the findings).
 
 -}
 
 import Api
 import Api.Audit as Audit exposing (Audit, Overview, Run)
+import Api.Event as Event
+import EventStream
 import Format
 import Html exposing (Html, a, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled)
@@ -38,6 +41,10 @@ type alias Model =
     -- The run being followed: one in progress, or one that failed and
     -- hasn't been dismissed.
     , run : Maybe Run
+
+    -- The latest run known to have finished, so that late news of it can't
+    -- bring it back as running once it has been let go.
+    , settled : Maybe Run
     , isStarting : Bool
 
     -- What went wrong with the last request about runs, if anything.
@@ -50,6 +57,7 @@ init =
     ( { overview = Loading
       , overviewRequest = 0
       , run = Nothing
+      , settled = Nothing
       , isStarting = False
       , runProblem = Nothing
       }
@@ -71,16 +79,11 @@ fetchOverview model =
     ( { model | overviewRequest = number }, Audit.overview (GotOverview number) )
 
 
-{-| Asks after the run in progress every second. Server-sent events replace
-this later.
+{-| The event stream, which says when what the page shows has changed.
 -}
-subscriptions : Model -> Sub Msg
-subscriptions model =
-    if isRunning model then
-        Time.every 1000 (\_ -> PollTicked)
-
-    else
-        Sub.none
+subscriptions : Sub Msg
+subscriptions =
+    EventStream.listen StreamUpdated
 
 
 
@@ -93,7 +96,7 @@ type Msg
     | GotActiveRun (Result Api.Error (Maybe Run))
     | RunClicked
     | GotStarted (Result Api.Error Run)
-    | PollTicked
+    | StreamUpdated EventStream.Message
     | GotRun Audit.RunId (Result Api.Error Run)
     | DismissClicked
 
@@ -112,13 +115,14 @@ update msg model =
             fetchOverview { model | overview = Loading }
 
         GotActiveRun (Ok (Just run)) ->
-            case model.run of
-                Nothing ->
-                    fetchOverview { model | run = Just run }
+            let
+                ( following, runCmd ) =
+                    adopt run model
 
-                Just _ ->
-                    -- Already following one, which is newer than this answer.
-                    fetchOverview model
+                ( fetching, overviewCmd ) =
+                    fetchOverview following
+            in
+            ( fetching, Cmd.batch [ runCmd, overviewCmd ] )
 
         GotActiveRun (Ok Nothing) ->
             fetchOverview model
@@ -153,52 +157,140 @@ update msg model =
                     Cmd.none
             )
 
-        PollTicked ->
-            case model.run of
-                Just run ->
-                    ( model, Audit.getRun run.id (GotRun run.id) )
+        StreamUpdated (EventStream.Received event) ->
+            case event of
+                Event.AuditRunStarted id ->
+                    ( model, Audit.getRun id (GotRun id) )
 
-                Nothing ->
+                Event.AuditRunFinished id _ ->
+                    ( model, Audit.getRun id (GotRun id) )
+
+                Event.ScanFinished _ ->
+                    -- Files may have changed since the findings.
+                    fetchOverview model
+
+                Event.Resync ->
+                    catchUp model
+
+                _ ->
                     ( model, Cmd.none )
 
-        GotRun id (Ok run) ->
-            if isFollowing id model then
-                adopt run { model | runProblem = Nothing }
+        StreamUpdated EventStream.Opened ->
+            catchUp model
 
-            else
-                -- Late: it has already finished.
-                ( model, Cmd.none )
+        StreamUpdated EventStream.Lost ->
+            ( model, Cmd.none )
+
+        GotRun _ (Ok run) ->
+            adopt run model
 
         GotRun id (Err error) ->
             if isFollowing id model then
-                -- Polling goes on, so this clears once the server answers again.
+                -- Cleared by the next news of the run, or once the stream
+                -- reopens.
                 ( { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
                 , Cmd.none
                 )
 
             else
-                -- Late: the run has finished, and polling has stopped.
+                -- Late: the run has finished.
                 ( model, Cmd.none )
 
         DismissClicked ->
             ( { model | run = Nothing, runProblem = Nothing }, Cmd.none )
 
 
-{-| Takes in the latest news of a run. One that has completed is let go, and
-the audits are fetched again for its counts; one that failed stays, to show
-why.
+{-| Takes in news of a run, from a response or the event stream, unless it's
+older than what's shown: a late answer can't take a finished run back to
+running, or replace a newer run with an older one. One that has completed is
+let go, and the audits are fetched again for its counts; one that failed
+stays, to show why.
 -}
 adopt : Run -> Model -> ( Model, Cmd Msg )
 adopt run model =
-    case run.status of
-        Audit.Running ->
-            ( { model | run = Just run }, Cmd.none )
+    let
+        isNewer =
+            case model.run of
+                Just current ->
+                    if current.id == run.id then
+                        Audit.isRunning current
 
-        Audit.Completed ->
-            fetchOverview { model | run = Nothing }
+                    else
+                        -- One run at a time, so a later one is newer.
+                        Time.posixToMillis run.startedAt > Time.posixToMillis current.startedAt
 
-        Audit.Failed ->
-            ( { model | run = Just run }, Cmd.none )
+                Nothing ->
+                    -- Completed runs are let go, so this may be late news of
+                    -- one whose counts are already shown, or are on their way.
+                    not (isSettled run model)
+    in
+    if not isNewer then
+        ( model, Cmd.none )
+
+    else
+        let
+            news =
+                { model | runProblem = Nothing, settled = settle run model.settled }
+        in
+        case run.status of
+            Audit.Running ->
+                ( { news | run = Just run }, Cmd.none )
+
+            Audit.Completed ->
+                fetchOverview { news | run = Nothing }
+
+            Audit.Failed ->
+                ( { news | run = Just run }, Cmd.none )
+
+
+{-| Fetches again what may have changed while the event stream was closed:
+the run being followed, or the one running now, and the overview.
+-}
+catchUp : Model -> ( Model, Cmd Msg )
+catchUp model =
+    case model.run of
+        Just run ->
+            if Audit.isRunning run then
+                ( model, Audit.getRun run.id (GotRun run.id) )
+
+            else
+                ( model, Audit.activeRun GotActiveRun )
+
+        Nothing ->
+            ( model, Audit.activeRun GotActiveRun )
+
+
+{-| The latest run known to have finished, if `run` has.
+-}
+settle : Run -> Maybe Run -> Maybe Run
+settle run settled =
+    if Audit.isRunning run then
+        settled
+
+    else
+        case settled of
+            Just known ->
+                if Time.posixToMillis run.startedAt >= Time.posixToMillis known.startedAt then
+                    Just run
+
+                else
+                    settled
+
+            Nothing ->
+                Just run
+
+
+{-| `run` has started no later than the latest run known to have finished:
+it has finished too, and that's been taken in.
+-}
+isSettled : Run -> Model -> Bool
+isSettled run model =
+    case model.settled of
+        Just known ->
+            Time.posixToMillis run.startedAt <= Time.posixToMillis known.startedAt
+
+        Nothing ->
+            False
 
 
 {-| Run `id` is the one being followed, and is still running.
