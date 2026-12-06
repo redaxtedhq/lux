@@ -316,3 +316,47 @@ async fn test_garbage_output_is_invalid_not_a_crash() {
 
     assert!(matches!(error, ProbeError::InvalidOutput(_)), "{error:?}");
 }
+
+/// Probes started together finish on their own: a quick one doesn't wait for a
+/// slow one started beside it. (On macOS, a child spawned on another thread
+/// could inherit a sibling's pipe and hold it open; see `run` in
+/// `src/probe/ffprobe.rs`.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_a_quick_probe_isnt_held_up_by_a_slow_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ffprobe/h264_aac_mp4.json");
+    let script = format!(
+        r#"for path; do :; done
+case "$1" in
+  -version) echo 'ffprobe version 0.0-fake' ;;
+  *) case "$path" in *slow*) sleep 4 ;; esac; cat '{}' ;;
+esac"#,
+        fixture.display()
+    );
+    let ffprobe = Ffprobe::detect(fake_ffprobe(dir.path(), &script), TIMEOUT)
+        .await
+        .unwrap();
+
+    let mut probes = tokio::task::JoinSet::new();
+    for n in 0..128 {
+        let ffprobe = ffprobe.clone();
+        let path = if n % 4 == 0 {
+            format!("/media/slow-{n}.mkv")
+        } else {
+            format!("/media/quick-{n}.mkv")
+        };
+        probes.spawn(async move {
+            let started = Instant::now();
+            ffprobe.probe(Path::new(&path)).await.unwrap();
+            (path, started.elapsed())
+        });
+    }
+
+    while let Some(joined) = probes.join_next().await {
+        let (path, took) = joined.unwrap();
+        if path.contains("quick") {
+            assert!(took < Duration::from_secs(2), "{path} took {took:?}");
+        }
+    }
+}

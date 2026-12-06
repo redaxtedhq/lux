@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -141,22 +142,34 @@ impl Ffprobe {
     }
 }
 
+/// Held while starting ffprobe, so only one thread starts one at a time.
+///
+/// On macOS (not Linux) the standard library makes a child's pipes and marks
+/// them close-on-exec in two steps. An ffprobe started by another thread
+/// between the two inherits the pipes and holds them open, so the first
+/// ffprobe's output doesn't end, and its probe doesn't finish, until the
+/// second exits: a quick probe waits for a slow one, or times out.
+static SPAWNING: Mutex<()> = Mutex::new(());
+
 /// Runs ffprobe to completion and returns what it printed on stdout.
 async fn run<I, S>(program: &Path, args: I, timeout: Duration) -> Result<Vec<u8>, ProbeError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Dropping the child (timeout, oversized output, cancelled scan,
-        // shutdown) kills ffprobe instead of leaving it running against the NAS.
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(ProbeError::Spawn)?;
+    let mut child = {
+        let _spawning = SPAWNING.lock().unwrap_or_else(PoisonError::into_inner);
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Dropping the child (timeout, oversized output, cancelled scan,
+            // shutdown) kills ffprobe instead of leaving it running against the NAS.
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(ProbeError::Spawn)?
+    };
 
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(ProbeError::Spawn(io::Error::other(
