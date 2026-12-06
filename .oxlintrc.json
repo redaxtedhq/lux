@@ -1,0 +1,12 @@
+{
+  "$schema": "./web/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "oxc", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "browser": true,
+    "builtin": true
+  },
+  "ignorePatterns": ["/web/dist/", "/web/public/", "**/elm-stuff/"]
+}
