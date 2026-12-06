@@ -1,0 +1,4 @@
+# Keep development and CI tooling out of GitHub's language statistics.
+*.nix    linguist-vendored
+justfile linguist-vendored
+*.sh     linguist-vendored
