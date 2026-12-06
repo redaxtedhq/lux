@@ -19,6 +19,11 @@ default:
 setup:
     pnpm --dir web install
 
+# Install the browser the Playwright MCP server drives, into web/.playwright-browsers
+setup-browser:
+    # With the MCP server's own Playwright, so the browser build is the one it expects.
+    web/node_modules/@playwright/mcp/node_modules/.bin/playwright install chromium
+
 # Run the server and the web app together; open http://localhost:5173
 dev: (_require "watchexec" "cargo" "pnpm" "elm")
     #!/usr/bin/env bash
