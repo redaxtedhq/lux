@@ -75,6 +75,19 @@ Deliberate differences, so a comparison between the two doesn't flag them as bug
 - Probe failures are stored with their reason (exit code, stderr excerpt), not just logged.
 - A zero bitrate is stored as unknown, so files without bitrate metadata no longer count as "low quality".
 - The DTS:X audit works. The old query matched the exact string `DTS-X`, which ffprobe never reports.
+- Audio is classified into a typed format (AAC, AC-3, E-AC-3, TrueHD, DTS, DTS-HD HRA, DTS-HD MA, FLAC, PCM, other)
+  plus immersive audio (Dolby Atmos, DTS:X) and a lossless flag. Audits use these instead of matching raw strings.
+- Cover art (`attached_pic` streams) is not counted as video, so it no longer trips "multiple video streams".
+- A stream tagged with language `und` ("undetermined") counts as having no language.
+- Bit depth falls back to the pixel format (`yuv420p10le` is 10-bit) when ffprobe leaves `bits_per_raw_sample` out,
+  which it does for most HEVC.
+- HDR format is decided by the transfer function alone (PQ is HDR10, HLG is HLG); the old UI also required BT.2020
+  primaries.
+- ffprobe's version is read once at startup and stamped on every probe, instead of being requested on each run.
+
+A field-by-field comparison of the old parser and the new one over the ten fixtures (M2) found no other
+differences.
+
 - File sizes are native 64-bit integers, not text.
 - Search uses SQLite FTS5 with ranking instead of `LIKE '%q%'`.
 - Live progress over SSE replaces polling the dashboard every three seconds.
@@ -86,7 +99,7 @@ One branch and pull request per milestone.
 | #   | Milestone                                                                              | Status |
 | --- | -------------------------------------------------------------------------------------- | ------ |
 | M1  | Skeleton: server, web app, embedded assets, dev loop, tooling                          | done   |
-| M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        |        |
+| M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
 | M3  | Persistence: schema, migrations, repositories, FTS5                                    |        |
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    |        |
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation                   |        |

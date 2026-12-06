@@ -25,11 +25,13 @@ Without direnv, run `nix develop` first. `just` lists every command.
 
 Environment variables, read at startup. Invalid values stop the server with a message naming the variable.
 
-| Variable   | Default         | Meaning                                                                      |
-| ---------- | --------------- | ---------------------------------------------------------------------------- |
-| `LUX_HOST` | `127.0.0.1`     | IP address to listen on. Use `0.0.0.0` in a container.                       |
-| `LUX_PORT` | `8040`          | Port to listen on.                                                           |
-| `LUX_LOG`  | `warn,lux=info` | Log filter in [`tracing` syntax][filter], e.g. `lux=debug,tower_http=debug`. |
+| Variable                 | Default         | Meaning                                                                        |
+| ------------------------ | --------------- | ------------------------------------------------------------------------------ |
+| `LUX_HOST`               | `127.0.0.1`     | IP address to listen on. Use `0.0.0.0` in a container.                         |
+| `LUX_PORT`               | `8040`          | Port to listen on.                                                             |
+| `LUX_LOG`                | `warn,lux=info` | Log filter in [`tracing` syntax][filter], e.g. `lux=debug,tower_http=debug`.   |
+| `LUX_FFPROBE_PATH`       | `ffprobe`       | The ffprobe binary, or a command on `PATH`. Checked at startup.                |
+| `LUX_PROBE_TIMEOUT_SECS` | `60`            | How long probing one file may take before it's stopped and recorded as failed. |
 
 [filter]: https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html
 
