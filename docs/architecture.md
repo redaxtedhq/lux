@@ -427,9 +427,11 @@ date.
   after the last keystroke, or on Enter), and replaces it as the search is refined, so Back doesn't step through
   each word. The page tells its own navigations from Back by remembering the query it asked for: the search box
   is left alone when the URL becomes that one (the user may be typing on), and shows the URL's search otherwise.
-  What's shown stays, dimmed, until the next answer, and only the latest request's answer is taken.
+  What's shown stays, dimmed, until the next answer, and only the latest request's answer is taken; its pages
+  aren't offered meanwhile, since they'd pair the old answer's page number with the new query. The libraries for
+  the filter are fetched again when the page catches up with the event stream, or on "Try again".
 - **A file's page** (`/media/{id}`) shows its summary, the audits it breaks (as of the last completed run, from
-  `GET /api/audits`), each video track, the audio and subtitle tracks as tables, and ffprobe's report. The report
+  `GET /api/audits`, or without a date if that can't be fetched), each video track, the audio and subtitle tracks as tables, and ffprobe's report. The report
   is fetched only when it's opened, and shown as ffprobe wrote it; "Open as JSON" opens the endpoint in a tab, and
   Copy goes through `<lux-copy>` in `main.js`, which falls back to `execCommand("copy")` where
   `navigator.clipboard` doesn't exist: on plain HTTP, which is how a NAS is often reached. An unknown or malformed
@@ -442,8 +444,11 @@ date.
   field, or the sidebar's Search button. `main.js` catches the keys, so the browser doesn't act on them too, and
   ignores them while a modal is open. It searches `GET /api/media-files?q=` 200 ms after the last keystroke, shows
   eight results with their library and main video and audio, and links to the list for the rest. The arrow keys
-  choose a result (stopping at the ends), Enter opens it, Escape closes the palette, and so does any change of URL,
-  which covers clicks on its links. A blank search asks for nothing.
+  choose a result (stopping at the ends; none of the keys while an input method is composing), Enter opens it,
+  Escape closes the palette, and so does any change of URL, which covers clicks on its links. A blank search asks
+  for nothing, and a search that worked isn't repeated. While open, it searches again when a scan finishes part of
+  its work or the stream catches up. Its keystrokes and searches are numbered across openings, so an answer from an
+  earlier opening can't pass for the current one's.
 
 Deferred, with reasons:
 

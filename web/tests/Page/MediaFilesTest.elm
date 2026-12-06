@@ -3,6 +3,7 @@ module Page.MediaFilesTest exposing (suite)
 import Api
 import Api.Library as Library
 import Api.MediaFile as MediaFile
+import EventStream
 import Expect
 import Page.MediaFiles as MediaFiles exposing (Msg(..))
 import Remote
@@ -99,6 +100,34 @@ suite =
                             , .query >> Expect.equal everything
                             ]
             ]
+        , test "pages aren't offered for the old files while the new query's are on their way" <|
+            \_ ->
+                open everything
+                    |> step (GotFiles 1 (Ok emptyPage))
+                    |> changed (query "dune" 1)
+                    |> model
+                    |> Expect.all
+                        [ .filesQuery >> Expect.equal (Just everything)
+                        , .query >> Expect.equal (query "dune" 1)
+                        ]
+        , test "the new query's answer is its own" <|
+            \_ ->
+                open everything
+                    |> changed (query "dune" 1)
+                    |> step (GotFiles 2 (Ok emptyPage))
+                    |> model
+                    |> .filesQuery
+                    |> Expect.equal (Just (query "dune" 1))
+        , test "catching up asks for the libraries again, and drops the earlier answer" <|
+            \_ ->
+                open everything
+                    |> step (StreamUpdated EventStream.Opened)
+                    |> step (GotLibraries 1 (Err Api.Unreachable))
+                    |> model
+                    |> Expect.all
+                        [ .librariesRequest >> Expect.equal 2
+                        , .libraries >> Expect.equal Remote.Loading
+                        ]
         , test "only the latest request's answer is taken" <|
             \_ ->
                 open everything
@@ -126,6 +155,11 @@ everything =
 query : String -> Int -> MediaQuery
 query text page =
     { filter = { text = text, libraryId = Nothing, probeFailed = Nothing }, page = page }
+
+
+emptyPage : Api.Page MediaFile.Summary
+emptyPage =
+    { results = [], total = 0, page = 1, pageSize = 50 }
 
 
 movies : Library.Id

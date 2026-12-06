@@ -1,8 +1,10 @@
 module Page.MediaFileTest exposing (suite)
 
 import Api
+import Api.Audit as Audit
 import Api.Event as Event
 import Api.MediaFile as MediaFile
+import ContractFixtures
 import EventStream
 import Expect
 import Json.Decode as Decode
@@ -83,6 +85,13 @@ suite =
                     |> step (GotFile 1 (Err Api.Unreachable))
                     |> .file
                     |> Expect.equal Loading
+        , test "the last run is forgotten when the overview can't be fetched again" <|
+            \_ ->
+                open
+                    |> step (GotOverview 1 (Decode.decodeString Audit.overviewDecoder ContractFixtures.audits |> Result.mapError (\_ -> Api.Unreachable)))
+                    |> (\known -> ( known.lastRun /= Nothing, known ))
+                    |> Tuple.mapSecond (step scanFinished >> step (GotOverview 2 (Err Api.Unreachable)) >> .lastRun)
+                    |> Expect.equal ( True, Nothing )
         , test "the file is fetched again when a run of the audits completes, not when one fails" <|
             \_ ->
                 [ "completed", "failed" ]

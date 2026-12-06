@@ -55,12 +55,18 @@ type alias Model =
     , asked : Maybe MediaQuery
     , files : Remote (Api.Page Summary)
 
+    -- The query `files` answers. While the next one's answer is on its way,
+    -- the old files stay, but their pages aren't offered: they'd mix the old
+    -- page number with the new query.
+    , filesQuery : Maybe MediaQuery
+
     -- Counts the requests for files. Only the latest one's answer is taken.
     , filesRequest : Int
     , isFetching : Bool
 
-    -- For the library filter.
+    -- For the library filter, counted the same way.
     , libraries : Remote (List Library)
+    , librariesRequest : Int
     }
 
 
@@ -79,20 +85,18 @@ typingPause =
 
 init : MediaQuery -> ( Model, Cmd Msg )
 init query =
-    let
-        ( model, cmd ) =
-            fetch
-                { query = query
-                , text = query.filter.text
-                , keystrokes = 0
-                , asked = Nothing
-                , files = Loading
-                , filesRequest = 0
-                , isFetching = False
-                , libraries = Loading
-                }
-    in
-    ( model, Cmd.batch [ cmd, Library.list GotLibraries ] )
+    fetchAll
+        { query = query
+        , text = query.filter.text
+        , keystrokes = 0
+        , asked = Nothing
+        , files = Loading
+        , filesQuery = Nothing
+        , filesRequest = 0
+        , isFetching = False
+        , libraries = Loading
+        , librariesRequest = 0
+        }
 
 
 {-| The URL changed to another query while the page is shown.
@@ -130,6 +134,22 @@ fetch model =
     )
 
 
+{-| Asks for the files and the libraries to choose from.
+-}
+fetchAll : Model -> ( Model, Cmd Msg )
+fetchAll model =
+    let
+        ( fetching, filesCmd ) =
+            fetch model
+
+        number =
+            model.librariesRequest + 1
+    in
+    ( { fetching | librariesRequest = number }
+    , Cmd.batch [ filesCmd, Library.list (GotLibraries number) ]
+    )
+
+
 subscriptions : Sub Msg
 subscriptions =
     EventStream.listen StreamUpdated
@@ -141,7 +161,7 @@ subscriptions =
 
 type Msg
     = GotFiles Int (Result Api.Error (Api.Page Summary))
-    | GotLibraries (Result Api.Error (List Library))
+    | GotLibraries Int (Result Api.Error (List Library))
     | TextChanged String
     | TypingPaused Int
     | SearchSubmitted
@@ -158,7 +178,7 @@ update msg model =
     case msg of
         GotFiles number result ->
             if number == model.filesRequest then
-                ( { model | isFetching = False, files = Remote.fromResult result }
+                ( { model | isFetching = False, files = Remote.fromResult result, filesQuery = Just model.query }
                 , Cmd.none
                 , Nothing
                 )
@@ -166,8 +186,17 @@ update msg model =
             else
                 ( model, Cmd.none, Nothing )
 
-        GotLibraries result ->
-            ( { model | libraries = Remote.fromResult result }, Cmd.none, Nothing )
+        GotLibraries number result ->
+            case ( number == model.librariesRequest, result, model.libraries ) of
+                ( False, _, _ ) ->
+                    ( model, Cmd.none, Nothing )
+
+                ( True, Err _, Loaded _ ) ->
+                    -- The ones known are better than none.
+                    ( model, Cmd.none, Nothing )
+
+                ( True, _, _ ) ->
+                    ( { model | libraries = Remote.fromResult result }, Cmd.none, Nothing )
 
         TextChanged text ->
             let
@@ -206,38 +235,31 @@ update msg model =
         ReloadClicked ->
             let
                 ( fetching, cmd ) =
-                    fetch { model | files = Loading }
+                    fetchAll { model | files = Loading }
             in
             ( fetching, cmd, Nothing )
 
         StreamUpdated message ->
             let
-                refetch =
+                ( fetching, cmd ) =
                     case message of
                         EventStream.Received Event.LibraryScanFinished ->
-                            True
+                            fetch model
 
                         EventStream.Received (Event.ScanFinished _) ->
-                            True
+                            fetch model
 
+                        -- Catching up: libraries may have changed too.
                         EventStream.Received Event.Resync ->
-                            True
+                            fetchAll model
 
                         EventStream.Opened ->
-                            True
+                            fetchAll model
 
                         _ ->
-                            False
+                            ( model, Cmd.none )
             in
-            if refetch then
-                let
-                    ( fetching, cmd ) =
-                        fetch model
-                in
-                ( fetching, cmd, Nothing )
-
-            else
-                ( model, Cmd.none, Nothing )
+            ( fetching, cmd, Nothing )
 
 
 {-| Searches for what's in the box, if that's not what's shown. A new search
@@ -439,11 +461,15 @@ viewFiles preferences model =
 
                       else
                         fileTable preferences page.results
-                    , Ui.Pagination.view preferences
-                        { toRoute = \number -> Route.MediaFiles { filter = model.query.filter, page = number }
-                        , total = fileCount preferences
-                        }
-                        page
+                    , if model.filesQuery == Just model.query then
+                        Ui.Pagination.view preferences
+                            { toRoute = \number -> Route.MediaFiles { filter = model.query.filter, page = number }
+                            , total = fileCount preferences
+                            }
+                            page
+
+                      else
+                        text ""
                     ]
 
 

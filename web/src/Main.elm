@@ -198,7 +198,7 @@ update msg model =
                     Route.fromUrl url
             in
             -- Wherever the user went, the palette's job is done.
-            Tuple.mapFirst (\changed -> { changed | palette = SearchPalette.closed }) <|
+            Tuple.mapFirst (\changed -> { changed | palette = SearchPalette.close changed.palette }) <|
                 case ( model.route, route, model.page ) of
                     ( Just (Route.Audit before), Just (Route.Audit after), Audit page ) ->
                         if before.slug == after.slug then
@@ -399,7 +399,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ EventStream.listen StreamUpdated
-        , SearchPalette.subscriptions PaletteMsg
+        , SearchPalette.subscriptions model.palette PaletteMsg
         , case model.page of
             Libraries _ ->
                 Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions

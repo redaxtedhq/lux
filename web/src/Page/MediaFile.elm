@@ -154,8 +154,9 @@ update msg model =
                         ( { model | lastRun = Just overview.lastRun }, Cmd.none )
 
                     Err _ ->
-                        -- The findings are shown without saying when they're from.
-                        ( model, Cmd.none )
+                        -- The findings are shown without saying when they're
+                        -- from, rather than with a run they may not be from.
+                        ( { model | lastRun = Nothing }, Cmd.none )
 
             else
                 ( model, Cmd.none )

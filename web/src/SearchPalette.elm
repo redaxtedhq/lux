@@ -1,5 +1,5 @@
 port module SearchPalette exposing
-    ( Model(..), Search, closed, open
+    ( Model(..), Search, closed, open, close
     , Msg(..), update, subscriptions
     , view
     , Key(..)
@@ -15,7 +15,7 @@ taking them (Ctrl K focuses the address bar in some browsers). `Main` hosts
 the palette, goes where it asks, and closes it whenever the URL changes, which
 covers a click on one of its links.
 
-@docs Model, Search, closed, open
+@docs Model, Search, closed, open, close
 @docs Msg, update, subscriptions
 @docs view
 @docs Key
@@ -23,8 +23,10 @@ covers a click on one of its links.
 -}
 
 import Api
+import Api.Event as Event
 import Api.MediaFile as MediaFile exposing (Summary)
 import Api.Preferences exposing (Preferences)
+import EventStream
 import Format
 import Html exposing (Html, a, div, input, kbd, label, li, node, p, span, text, ul)
 import Html.Attributes exposing (attribute, autofocus, class, classList, for, id, placeholder, type_, value)
@@ -41,8 +43,11 @@ import Ui.MediaFile
 -- MODEL
 
 
+{-| `Closed` keeps the last number it gave a keystroke or a search, so that
+an answer or a pause from an earlier opening can't pass for one of the next.
+-}
 type Model
-    = Closed
+    = Closed Int
     | Open Search
 
 
@@ -67,7 +72,7 @@ type alias Search =
 
 closed : Model
 closed =
-    Closed
+    Closed 0
 
 
 {-| Opens the palette, empty. One that's open already stays as it is.
@@ -75,11 +80,21 @@ closed =
 open : Model -> Model
 open model =
     case model of
-        Closed ->
-            Open { text = "", keystrokes = 0, request = 0, results = Nothing, isSearching = False, highlighted = 0 }
+        Closed last ->
+            Open { text = "", keystrokes = last, request = last, results = Nothing, isSearching = False, highlighted = 0 }
 
         Open _ ->
             model
+
+
+close : Model -> Model
+close model =
+    case model of
+        Closed _ ->
+            model
+
+        Open search ->
+            Closed (max search.keystrokes search.request)
 
 
 {-| How many results the palette shows; the media files page has the rest.
@@ -94,9 +109,20 @@ pageSize =
 port searchShortcutPressed : (() -> msg) -> Sub msg
 
 
-subscriptions : (Msg -> msg) -> Sub msg
-subscriptions toMsg =
-    searchShortcutPressed (\_ -> toMsg ShortcutPressed)
+{-| The shortcut, and while it's open, the event stream: a scan may find or
+remove files the palette shows.
+-}
+subscriptions : Model -> (Msg -> msg) -> Sub msg
+subscriptions model toMsg =
+    case model of
+        Closed _ ->
+            searchShortcutPressed (\_ -> toMsg ShortcutPressed)
+
+        Open _ ->
+            Sub.batch
+                [ searchShortcutPressed (\_ -> toMsg ShortcutPressed)
+                , EventStream.listen (StreamUpdated >> toMsg)
+                ]
 
 
 
@@ -112,6 +138,7 @@ type Msg
     | GotResults Int String (Result Api.Error (Api.Page Summary))
     | Highlighted Int
     | KeyPressed Key
+    | StreamUpdated EventStream.Message
 
 
 type Key
@@ -129,7 +156,7 @@ update msg model =
             ( open model, Cmd.none, Nothing )
 
         ( Dismissed, _ ) ->
-            ( Closed, Cmd.none, Nothing )
+            ( close model, Cmd.none, Nothing )
 
         ( TextChanged text, Open search ) ->
             let
@@ -142,31 +169,36 @@ update msg model =
             )
 
         ( TypingPaused keystrokes, Open search ) ->
-            if keystrokes /= search.keystrokes then
+            if keystrokes /= search.keystrokes || hasAnswer search then
                 ( model, Cmd.none, Nothing )
 
             else
-                let
-                    text =
-                        String.trim search.text
+                searchFor search
 
-                    request =
-                        search.request + 1
-                in
-                if String.isEmpty text then
-                    -- Nothing to search for; an answer on its way is out of date.
-                    ( Open { search | request = request, results = Nothing, isSearching = False, highlighted = 0 }, Cmd.none, Nothing )
+        ( StreamUpdated message, Open search ) ->
+            let
+                changesFiles =
+                    case message of
+                        EventStream.Received Event.LibraryScanFinished ->
+                            True
 
-                else if Maybe.map Tuple.first search.results == Just text && not search.isSearching then
-                    ( model, Cmd.none, Nothing )
+                        EventStream.Received (Event.ScanFinished _) ->
+                            True
 
-                else
-                    ( Open { search | request = request, isSearching = True }
-                    , MediaFile.list { text = text, libraryId = Nothing, probeFailed = Nothing }
-                        { page = 1, pageSize = pageSize }
-                        (GotResults request text)
-                    , Nothing
-                    )
+                        EventStream.Received Event.Resync ->
+                            True
+
+                        EventStream.Opened ->
+                            True
+
+                        _ ->
+                            False
+            in
+            if changesFiles then
+                searchFor search
+
+            else
+                ( model, Cmd.none, Nothing )
 
         ( GotResults request text result, Open search ) ->
             if request == search.request then
@@ -192,9 +224,46 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none, Nothing )
 
-        ( _, Closed ) ->
+        ( _, Closed _ ) ->
             -- A late answer, or a key, after it closed.
             ( model, Cmd.none, Nothing )
+
+
+{-| Whether what's shown answers the text in the box, without an error, and
+nothing newer is on its way: then there's no need to search.
+-}
+hasAnswer : Search -> Bool
+hasAnswer search =
+    case search.results of
+        Just ( text, Ok _ ) ->
+            text == String.trim search.text && not search.isSearching
+
+        _ ->
+            False
+
+
+{-| Searches for the text in the box, superseding any search on its way. A
+blank one is no search.
+-}
+searchFor : Search -> ( Model, Cmd Msg, Maybe Navigation )
+searchFor search =
+    let
+        text =
+            String.trim search.text
+
+        request =
+            search.request + 1
+    in
+    if String.isEmpty text then
+        ( Open { search | request = request, results = Nothing, isSearching = False, highlighted = 0 }, Cmd.none, Nothing )
+
+    else
+        ( Open { search | request = request, isSearching = True }
+        , MediaFile.list { text = text, libraryId = Nothing, probeFailed = Nothing }
+            { page = 1, pageSize = pageSize }
+            (GotResults request text)
+        , Nothing
+        )
 
 
 {-| The results shown.
@@ -216,7 +285,7 @@ found search =
 view : Preferences -> Model -> Html Msg
 view preferences model =
     case model of
-        Closed ->
+        Closed _ ->
             text ""
 
         Open search ->
@@ -265,29 +334,25 @@ searchBox search =
         ]
 
 
+{-| The keys that move through the results, but none while an input method
+is composing a character: its own candidates take the arrows and Enter.
+-}
 keyDecoder : Decode.Decoder ( Msg, Bool )
 keyDecoder =
-    Decode.field "key" Decode.string
+    Decode.map2 Tuple.pair
+        (Decode.field "key" Decode.string)
+        (Decode.field "isComposing" Decode.bool)
         |> Decode.andThen
-            (\key ->
-                case key of
-                    "ArrowDown" ->
+            (\( key, isComposing ) ->
+                case ( key, isComposing ) of
+                    ( "ArrowDown", False ) ->
                         Decode.succeed ( KeyPressed Down, True )
 
-                    "ArrowUp" ->
+                    ( "ArrowUp", False ) ->
                         Decode.succeed ( KeyPressed Up, True )
 
-                    "Enter" ->
-                        -- Not while an input method is composing a character.
-                        Decode.field "isComposing" Decode.bool
-                            |> Decode.andThen
-                                (\isComposing ->
-                                    if isComposing then
-                                        Decode.fail "composing"
-
-                                    else
-                                        Decode.succeed ( KeyPressed Enter, True )
-                                )
+                    ( "Enter", False ) ->
+                        Decode.succeed ( KeyPressed Enter, True )
 
                     _ ->
                         Decode.fail "not a key the palette handles"
@@ -318,7 +383,10 @@ viewResults search =
                 ul
                     [ id "palette-results"
                     , attribute "role" "listbox"
-                    , class "max-h-96 scroll-py-2 overflow-y-auto py-2"
+
+                    -- No scrolling: there are at most `pageSize` results, so
+                    -- the highlighted one is always in view.
+                    , class "py-2"
                     , classList [ ( "opacity-60", search.isSearching ) ]
                     ]
                     (List.indexedMap (viewResult search.highlighted) page.results)

@@ -3,6 +3,7 @@ module SearchPaletteTest exposing (suite)
 import Api
 import Api.MediaFile as MediaFile exposing (Summary)
 import ContractFixtures
+import EventStream
 import Expect
 import Json.Decode as Decode
 import Route exposing (Navigation(..), Route(..))
@@ -100,7 +101,58 @@ suite =
                     |> pause
                     |> step Dismissed
                     |> answer 1 "dune"
-                    |> Expect.equal Closed
+                    |> search
+                    |> Expect.equal Nothing
+        , test "an answer from an earlier opening is dropped" <|
+            \_ ->
+                opened
+                    |> typing "dune"
+                    |> pause
+                    |> step Dismissed
+                    |> step ShortcutPressed
+                    |> typing "heat"
+                    |> pause
+                    |> answer 1 "dune"
+                    |> search
+                    |> Maybe.map (\open -> ( open.results, open.isSearching ))
+                    |> Expect.equal (Just ( Nothing, True ))
+        , test "a pause from an earlier opening doesn't search" <|
+            \_ ->
+                opened
+                    |> typing "dune"
+                    |> SearchPalette.close
+                    |> SearchPalette.open
+                    |> typing "heat"
+                    |> step (TypingPaused 1)
+                    |> search
+                    |> Maybe.map .isSearching
+                    |> Expect.equal (Just False)
+        , test "the same text searches again if its search failed" <|
+            \_ ->
+                opened
+                    |> typing "dune"
+                    |> pause
+                    |> step (GotResults 1 "dune" (Err Api.Unreachable))
+                    |> typing "dune"
+                    |> pause
+                    |> search
+                    |> Maybe.map .isSearching
+                    |> Expect.equal (Just True)
+        , test "the same text doesn't search again if its search worked" <|
+            \_ ->
+                found
+                    |> typing "dune"
+                    |> pause
+                    |> search
+                    |> Maybe.map .isSearching
+                    |> Expect.equal (Just False)
+        , test "a finished scan searches again" <|
+            \_ ->
+                found
+                    |> step (StreamUpdated EventStream.Opened)
+                    |> search
+                    |> Maybe.map (\open -> ( open.isSearching, open.request ))
+                    |> Expect.equal (Just ( True, 2 ))
         ]
 
 
@@ -145,7 +197,7 @@ search model =
         Open open ->
             Just open
 
-        Closed ->
+        Closed _ ->
             Nothing
 
 
