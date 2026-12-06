@@ -316,3 +316,68 @@ async fn test_garbage_output_is_invalid_not_a_crash() {
 
     assert!(matches!(error, ProbeError::InvalidOutput(_)), "{error:?}");
 }
+
+/// Probes started together finish on their own: quick ones finish while slow
+/// ones started beside them are still running. (On macOS, a child spawned on
+/// another thread could inherit a sibling's pipe and hold it open; see `run` in
+/// `src/probe/ffprobe.rs`. The race is a matter of timing, so without the fix
+/// this fails often, not always; with it, a failure is a hang, not slowness.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_a_quick_probe_isnt_held_up_by_a_slow_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ffprobe/h264_aac_mp4.json");
+    // The slow ones wait for the gate, which opens once the quick ones are done.
+    let gate = dir.path().join("gate");
+    let script = format!(
+        r#"for path; do :; done
+case "$1" in
+  -version) echo 'ffprobe version 0.0-fake' ;;
+  *)
+    case "$path" in *slow*) while [ ! -e '{gate}' ]; do sleep 0.02; done ;; esac
+    cat '{fixture}' ;;
+esac"#,
+        gate = gate.display(),
+        fixture = fixture.display(),
+    );
+    let ffprobe = Ffprobe::detect(fake_ffprobe(dir.path(), &script), TIMEOUT)
+        .await
+        .unwrap();
+
+    let mut slow = tokio::task::JoinSet::new();
+    let mut quick = tokio::task::JoinSet::new();
+    for n in 0..256 {
+        let ffprobe = ffprobe.clone();
+        if n % 2 == 0 {
+            slow.spawn(async move {
+                ffprobe
+                    .probe(Path::new(&format!("/media/slow-{n}.mkv")))
+                    .await
+            });
+        } else {
+            quick.spawn(async move {
+                ffprobe
+                    .probe(Path::new(&format!("/media/quick-{n}.mkv")))
+                    .await
+            });
+        }
+    }
+
+    let quick_ones = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(joined) = quick.join_next().await {
+            joined.unwrap().unwrap();
+        }
+    })
+    .await;
+    // Let the slow ones go either way, so a failure doesn't leave them waiting.
+    std::fs::write(&gate, "").unwrap();
+    while let Some(joined) = slow.join_next().await {
+        joined.unwrap().unwrap();
+    }
+
+    assert!(
+        quick_ones.is_ok(),
+        "{} quick probes didn't finish while the slow ones ran",
+        quick.len()
+    );
+}

@@ -169,6 +169,8 @@ function formatTime(time, { withTime, dateFormat, timeFormat, timeZone }) {
   return dateFormat === "year_month_day" ? `${date} ${clock}` : `${date}, ${clock}`;
 }
 
+numberRequests();
+
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
 const app = Elm.Main.init({ flags: { ...timeZones(), searchShortcut: isApple ? "⌘K" : "Ctrl K" } });
 followEvents(app.ports);
@@ -246,4 +248,20 @@ function isTyping(target) {
     target instanceof HTMLElement &&
     (target.isContentEditable || target.closest("input, textarea, select") !== null)
   );
+}
+
+// WebKit merges a request with an identical one still on its way, and gives
+// both the first one's answer, which can be from before whatever prompted the
+// second (a page fetching again because a scan has just finished got the scan
+// as running). Caching headers don't stop it; a header that differs does, so
+// every request Elm sends is numbered. See docs/architecture.md, "API
+// conventions".
+function numberRequests() {
+  const send = XMLHttpRequest.prototype.send;
+  let sent = 0;
+  XMLHttpRequest.prototype.send = function (body) {
+    sent += 1;
+    this.setRequestHeader("x-lux-request", String(sent));
+    return send.call(this, body);
+  };
 }

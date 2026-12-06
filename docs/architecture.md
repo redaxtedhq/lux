@@ -77,6 +77,12 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 - Validation happens only on the server. The web app submits what was typed and shows the server's messages.
 - Request bodies and query strings reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
+- No answer may be reused: they're live. WebKit reuses them in two ways, and either can leave a page showing a job
+  as running after it has finished, because the page fetches again on the news that it finished. It answered a
+  request for a run's state, made just after the run finished, with the answer to an identical one made just
+  before; API answers, errors included, carry `Cache-Control: no-store`, which stopped that. And it merges a
+  request with an identical one still on its way, whatever the caching headers say; `main.js` gives every request
+  a different `x-lux-request` header, which stops that.
 - **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
   response, request body and error the API has, with fixed data, through the same types and code the handlers use,
   into `contract/*.json` and into `web/tests/ContractFixtures.elm`. The Elm tests decode each one (and check that
@@ -250,7 +256,9 @@ findings with it.
 | `GET /api/events` | `text/event-stream`, until it's ended |        |
 
 Jobs publish what they do on an in-process bus (`server/src/events.rs`), and `GET /api/events` streams it as
-server-sent events. Each event's `data` is one JSON object with a `type`:
+server-sent events. The stream opens with a comment, so the body starts at once (Firefox doesn't report a stream
+open until some of it arrives), and a comment every 15 seconds keeps proxies from closing it. Each event's `data`
+is one JSON object with a `type`:
 
 | `type`                  | Fields                                           | When                                                     |
 | ----------------------- | ------------------------------------------------ | -------------------------------------------------------- |
@@ -367,12 +375,9 @@ an hour off for dates across a daylight-saving change.) Each time's full form an
 numbered and only the latest one's answer is taken, and the startup read is dropped once a save has been made, so an
 older answer can't replace newer preferences. The form can't be changed while a save is on its way.
 
-Deferred, with reasons:
-
-- `<lux-time>`'s output (each format, summer and winter dates, midnight, an unknown zone) was checked in a browser,
-  not by an automated test: the web app has no JavaScript test runner. M9's end-to-end tests cover it.
-- The order in which `Main` takes preference answers was checked in a browser, with a delayed save, rather than by a
-  unit test: `Main` needs a `Browser.Navigation.Key`, which tests can't make. Also M9.
+`<lux-time>`'s output (each format, summer and winter dates, midnight, an unknown zone) and the order in which `Main`
+takes preference answers are covered by the end-to-end tests (`web/e2e/settings.spec.js`), not by unit tests: the
+web app has no JavaScript test runner, and `Main` needs a `Browser.Navigation.Key`, which Elm tests can't make.
 
 ### Backup
 
@@ -470,17 +475,48 @@ date.
   running. A job starting or finishing, a library's scan finishing, or catching up fetches the page again. Running
   jobs don't show a running time: that would need a clock ticking on the page.
 
+`<lux-copy>` (with `navigator.clipboard` and without it, as on plain HTTP), the shortcut listener, the palette's
+focus handling, and `Main`'s parts (closing the palette on a URL change, handing the list its new URL) are covered
+by the end-to-end tests (`web/e2e/media-files.spec.js`, `search.spec.js`), for the same reasons.
+
 Deferred, with reasons:
 
-- `<lux-copy>`, the shortcut listener and the palette's focus handling were checked in a browser (including
-  `navigator.clipboard` removed, as on plain HTTP), not by automated tests: there's no JavaScript test runner. Nor
-  are `Main`'s parts (closing the palette on a URL change, handing the list its new URL): `Main` needs a
-  `Browser.Navigation.Key`. M9's end-to-end tests cover them.
 - Languages are shown as the tags files carry (`eng`, `jpn`). Names would need a table of ISO 639 codes, which
   belongs on the server; nothing has needed it yet.
 - The Dashboard's counts (2160p, Dolby Vision, DTS-HD MA…) don't link to the matching files: the list would need a
   filter per value on `GET /api/media-files`. Decided against for now; libraries and failed probes, which the list
   can filter by, link.
+
+## Testing
+
+| Level       | Where                                         | What                                                                       |
+| ----------- | --------------------------------------------- | -------------------------------------------------------------------------- |
+| Server unit | `#[cfg(test)]` modules beside the code        | Parsing, validation, queries, handlers through the router                  |
+| Server      | `server/tests/`                               | Real ffprobe on generated media, stand-in ffprobes for its failures, scans |
+| Contract    | `contract/`, `web/tests/ContractFixtures.elm` | Every JSON shape, rendered by the server and decoded by the web app        |
+| Web         | `web/tests/`                                  | Routes, formatting, decoders, and each page's `update` and `view`          |
+| End to end  | `web/e2e/`                                    | The release binary in Chromium, Firefox and WebKit                         |
+
+The end-to-end tests are Playwright's, run against the release binary (`just test-e2e` builds it), so they cover
+the embedded assets and the server's real HTTP as well as the browser-only parts (the custom elements, the ports,
+`Main`). Each test starts its own server (`web/e2e/lux.js`) on a free port (`LUX_PORT=0`; the log line says which),
+with a temporary database, libraries in a temporary directory, and a stand-in ffprobe that answers with the
+server's ffprobe fixtures: a file's content names the fixture, or says `broken`, and a file marked `gated` isn't
+probed until the test opens the gate, so a test can watch a scan while it runs instead of racing it. Tests set up
+through the API and check what the pages show. Each server is stopped with SIGTERM, and must exit cleanly within ten seconds
+(what `docker stop` gives it), or it's killed and its test fails.
+
+They're part of `just ci` and run in their own CI job, whose image has both toolchains and the browsers for the
+Playwright version `web/package.json` pins (exactly, so the two can't drift). Not in `just test`: they need the
+release build and the browsers (`just setup-e2e`). CI runs two workers, and waits up to ten seconds for what a
+test expects: a container's CPU quota doesn't change the CPU count Playwright sizes its workers by, so it would
+start more browsers than a small agent has CPUs. Playwright's downloaded browsers don't run on NixOS, which the
+flake doesn't cater for yet.
+
+They found four bugs, all fixed: WebKit reusing answers, twice over (see "API conventions"), Firefox not seeing
+the event stream open until its first keep-alive (see "Events"), and, on macOS only, a quick probe waiting for a
+slow one. On macOS the standard library makes a child's pipes and marks them close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
+held them open; ffprobe is now started by one thread at a time.
 
 ## Changes from the old app
 
@@ -562,7 +598,8 @@ One branch and pull request per milestone.
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
 | M8a | Media files in the web app: the list, a file's page, links to files, search palette    | done   |
 | M8b | The rest of the web app: the Dashboard and History pages                               | done   |
-| M9  | End-to-end tests, Docker image, README for running it                                  |        |
+| M9a | End-to-end tests: Playwright against the release binary, in CI                         | done   |
+| M9b | Docker image, README for running it                                                    |        |
 
 M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
 search, history, the dashboard, preferences with the Settings page, and backup. The web app has decoders for media
@@ -571,5 +608,8 @@ files, history and the dashboard, checked against the contract; their requests c
 M8 ships as two pull requests too. M8a: the media files list (its own entry in the sidebar), a file's page with its
 tracks, findings and raw ffprobe report, links to files from the audits' findings, and the search palette. M8b: the
 Dashboard and History pages, which link into M8a's.
+
+M9 ships as two pull requests as well. M9a: the end-to-end tests, and the server bugs they found. M9b: the Docker
+image, and a README for running Lūx.
 
 [^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".

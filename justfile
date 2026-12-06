@@ -24,6 +24,10 @@ setup-browser:
     # With the MCP server's own Playwright, so the browser build is the one it expects.
     web/node_modules/@playwright/mcp/node_modules/.bin/playwright install chromium
 
+# Install the browsers the end-to-end tests run in, into web/.playwright-browsers
+setup-e2e:
+    web/node_modules/.bin/playwright install chromium firefox webkit
+
 # Run the server and the web app together; open http://localhost:5173
 dev: (_require "watchexec" "cargo" "pnpm" "elm")
     #!/usr/bin/env bash
@@ -59,8 +63,8 @@ run: build
 
 # ── Check ─────────────────────────────────────────────────────────────────
 
-# Everything CI checks, then the release build
-ci: fmt-check lint check test build
+# Everything CI checks: formatting, lints, types, tests, the release build and the end-to-end tests
+ci: fmt-check lint check test build test-e2e
 
 # Type-check the server and the web app
 check: check-server check-web
@@ -119,6 +123,10 @@ test-server *args:
 # Run web tests; extra arguments go to `elm-test`
 test-web *args:
     cd web && elm-test {{ args }}
+
+# Build the release binary, then run the end-to-end tests against it; extra arguments go to `playwright test`
+test-e2e *args: build
+    cd web && node_modules/.bin/playwright test {{ args }}
 
 # Rewrite the contract fixtures (contract/, web/tests/ContractFixtures.elm) from the server's types
 contract-update:
