@@ -45,6 +45,10 @@ type alias Model =
     -- finish. A failed one is shown, to say why, unless it's dismissed.
     , run : Maybe Run
     , dismissed : Maybe Audit.RunId
+
+    -- The latest run the event stream said has finished, whether or not it's
+    -- known how: news that it runs is out of date.
+    , ended : Maybe Audit.RunId
     , isStarting : Bool
 
     -- Counts the times the page has caught up with the server (see
@@ -63,6 +67,7 @@ init =
       , overviewRequest = 0
       , run = Nothing
       , dismissed = Nothing
+      , ended = Nothing
       , isStarting = False
       , epoch = 0
       , isRetryScheduled = False
@@ -175,7 +180,9 @@ update msg model =
                 adopt run started
 
             else
-                ( started, Cmd.none )
+                -- Asked before the stream reopened, so it may be out of date;
+                -- the catch-up didn't ask about it if it has finished since.
+                ( started, getRun run.id started )
 
         GotStarted _ (Err error) ->
             let
@@ -198,8 +205,22 @@ update msg model =
                 Event.AuditRunStarted id ->
                     ( model, getRun id model )
 
-                Event.AuditRunFinished id _ ->
-                    ( model, getRun id model )
+                Event.AuditRunFinished id status ->
+                    let
+                        ended =
+                            { model | ended = Just id }
+                    in
+                    if status == Audit.Completed then
+                        -- Its findings are in, whether or not this run turns
+                        -- out to be the latest the page knows of.
+                        let
+                            ( fetching, overviewCmd ) =
+                                fetchOverview ended
+                        in
+                        ( fetching, Cmd.batch [ overviewCmd, getRun id fetching ] )
+
+                    else
+                        ( ended, getRun id ended )
 
                 Event.ScanFinished _ ->
                     -- Files may have changed since the findings.
@@ -227,14 +248,12 @@ update msg model =
                         adopt run model
 
                     Err error ->
-                        if isFollowing id model then
-                            retryLater
-                                { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
+                        if isKnownFinished id model then
+                            ( model, Cmd.none )
 
                         else
-                            -- About a run that has finished: what's shown is
-                            -- no worse for it.
-                            ( model, Cmd.none )
+                            retryLater
+                                { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
 
         RetryTicked ->
             catchUp { model | isRetryScheduled = False }
@@ -259,6 +278,10 @@ adopt run model =
     if not (Freshness.isNewer (Maybe.map asJob model.run) (asJob run)) then
         ( model, Cmd.none )
 
+    else if Audit.isRunning run && model.ended == Just run.id then
+        -- Asked before it ended.
+        ( model, Cmd.none )
+
     else
         let
             news =
@@ -278,16 +301,34 @@ asJob run =
 
 {-| Fetches again what may have changed while the event stream was closed:
 the run in progress (which tells whether the one followed has ended), then
-the overview. Answers about runs asked for before this are ignored from now
-on: this asks again, and they may be older than what it learns.
+the overview, and the last run heard to have ended if how isn't known yet.
+Answers about runs asked for before this are ignored from now on: this asks
+again, and they may be older than what it learns.
 -}
 catchUp : Model -> ( Model, Cmd Msg )
 catchUp model =
     let
         epoch =
             model.epoch + 1
+
+        caughtUp =
+            { model | epoch = epoch }
     in
-    ( { model | epoch = epoch }, Audit.activeRun (GotActiveRun epoch) )
+    ( caughtUp
+    , Cmd.batch
+        [ Audit.activeRun (GotActiveRun epoch)
+        , case model.ended of
+            Just id ->
+                if isKnownFinished id model then
+                    Cmd.none
+
+                else
+                    getRun id caughtUp
+
+            Nothing ->
+                Cmd.none
+        ]
+    )
 
 
 {-| Catches up again in a few seconds, after a request about runs failed.
@@ -305,13 +346,13 @@ retryLater model =
         )
 
 
-{-| Run `id` is the one being followed, and is still running.
+{-| How run `id` ended is known: news of it can't change what's shown.
 -}
-isFollowing : Audit.RunId -> Model -> Bool
-isFollowing id model =
+isKnownFinished : Audit.RunId -> Model -> Bool
+isKnownFinished id model =
     case model.run of
-        Just current ->
-            current.id == id && Audit.isRunning current
+        Just run ->
+            run.id == id && not (Audit.isRunning run)
 
         Nothing ->
             False

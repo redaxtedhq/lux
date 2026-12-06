@@ -272,12 +272,21 @@ it was closed was missed.
 
 Pages keep the latest scan or run they know of, and take in only newer news (`Freshness`: news of the same job is
 newer only while it's known to be running; otherwise the job that started later is newer, since one runs at a time).
-So a late answer can't take a finished job back to running, and dismissing a finished one only hides it. When a job
-finishes, its page fetches it whether or not it was following it, so that an earlier answer saying it runs isn't the
-last word. Catching up starts a new epoch: answers about jobs asked for earlier are dropped, the job running now is
-asked for, and if the one followed is no longer it, how that one ended. A failed request about a job is retried after
-five seconds, since nothing else would ask again. A job's end is published only once its slot is free, so a listener
-can start another job as soon as it hears.
+So a late answer can't take a finished job back to running, and dismissing a finished one only hides it. A page also
+remembers the last job the stream said has ended, and drops news that it runs; it fetches that job to show how it
+ended, whether or not it was following it, and the Audits page fetches the overview at once when a run completed.
+Catching up starts a new epoch: answers about jobs asked for earlier are dropped, and the page asks for the job
+running now, how the one it followed ended if that's no longer it, and how the last job heard to end did if that
+isn't known. A start or cancel answered from an earlier epoch is asked about again by id. A failed request about a job
+is retried after five seconds, since nothing else would ask again. A job's end is published only once its slot is
+free, so a listener can start another job as soon as it hears.
+
+Deferred, with reasons:
+
+- Jobs are ordered by when they started, which assumes the clock doesn't step backwards between two of them (or two
+  start in the same millisecond, which a request's round trip makes unlikely). If the NAS's clock is set back, a
+  page can ignore the jobs after it until it's reloaded. A sequence number the server assigns to each job would fix
+  it, at the cost of a migration; it hasn't been worth it yet.
 
 The stream sends a comment every 15 seconds so that proxies don't close it, and isn't subject to the JSON endpoints'
 30-second timeout. It ends when the server begins to stop, since the server waits for every response to finish
