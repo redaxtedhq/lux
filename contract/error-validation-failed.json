@@ -1,0 +1,8 @@
+{
+  "code": "validation_failed",
+  "fields": {
+    "name": "Another library is already named “Movies”.",
+    "path": "No directory exists at this path. Is the share mounted?"
+  },
+  "message": "some fields are invalid"
+}
