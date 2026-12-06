@@ -1,4 +1,4 @@
-module Route exposing (Route(..), fromUrl, href, toPath, section)
+module Route exposing (Route(..), fromUrl, href, section, toPath)
 
 {-| The pages of the app and the URLs they live at.
 -}
