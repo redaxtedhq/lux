@@ -57,7 +57,9 @@ WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/.npmrc ./
 RUN pnpm install --frozen-lockfile
 
-COPY web/elm.json web/index.html web/vite.config.js ./
+# Vite compiles the TypeScript without checking it (`just check-web` does that),
+# reading the tsconfig files for how.
+COPY web/elm.json web/index.html web/vite.config.ts web/tsconfig*.json ./
 COPY web/public public
 COPY web/src src
 RUN pnpm build

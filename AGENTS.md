@@ -35,7 +35,7 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 - `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm` and `Api/` (requests and decoders),
   `Page/` (pages with state), `Ui/` (shared view code), `Format.elm`.
 - `web/tests/`: elm-test suites. `web/review/`: elm-review configuration.
-- `web/e2e/`: Playwright end-to-end tests against the release binary. `lux.js` starts a server per test, with a
+- `web/e2e/`: Playwright end-to-end tests against the release binary. `lux.ts` starts a server per test, with a
   temporary database and libraries and a stand-in ffprobe that answers with the server's fixtures.
 - `contract/`: the API's JSON, rendered by `server/tests/contract.rs` and also written into
   `web/tests/ContractFixtures.elm`. Generated: change them with `just contract-update`, never by hand.
@@ -80,8 +80,10 @@ The `justfile` is the single entry point. Recipe names use hyphens.
   fixtures the server tests produce. The web app displays what the server derives; it doesn't re-implement domain
   rules.
 - CSS: Tailwind utility classes, written directly in Elm views.
-- JavaScript is limited to `web/src/main.js` (and the ports it grows into), the end-to-end tests and config files. oxfmt and oxlint cover
-  it, along with JSON, CSS and Markdown.
+- TypeScript, strict, is limited to `web/src/main.ts` (and the ports it grows into), the end-to-end tests and config
+  files. `web/src/Main.elm.d.ts` types the Elm app's flags and ports by hand: change it with them. Vite and Playwright
+  compile it without checking it; `just check-web` runs `tsc`. oxfmt and oxlint cover it, along with JSON, CSS and
+  Markdown.
 - Names: prefer the clearest name over the old app's name. The old app (`lux-svelte`) is a reference for behavior
   only.
 
@@ -92,7 +94,7 @@ and `.pi/mcp.json` for pi) rather than writing a browser script. Serve the app w
 and then the server, against a temporary database (`LUX_DATABASE_PATH`) with libraries in temporary directories.
 
 Add or update tests for changed behavior: end-to-end tests for what only a browser shows (the custom elements and
-ports in `main.js`, `Main`'s wiring, flows across pages). They set up through the API and check what the pages show,
+ports in `main.ts`, `Main`'s wiring, flows across pages). They set up through the API and check what the pages show,
 and wait on conditions, never on time: a file whose content says `gated` holds its probe until the test calls
 `lux.openGate()`. For code changes run `just check`, `just lint` and the relevant tests; `just ci` (which includes
 the end-to-end tests) before opening a pull request, and `just docker-smoke` when the change could affect the

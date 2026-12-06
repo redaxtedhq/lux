@@ -717,7 +717,7 @@ reportId =
     "ffprobe-report"
 
 
-{-| Copies the report: `<lux-copy>` (in `main.js`) does the copying, and marks
+{-| Copies the report: `<lux-copy>` (in `main.ts`) does the copying, and marks
 itself `data-copied` or `data-failed` for a moment after, which the labels
 follow.
 -}

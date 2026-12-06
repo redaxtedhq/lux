@@ -1,4 +1,4 @@
-import { expect, test } from "./lux.js";
+import { expect, test } from "./lux.ts";
 
 test("adding a library shows the server's errors beside the fields", async ({ page, lux }) => {
   const directory = lux.directory("Movies");

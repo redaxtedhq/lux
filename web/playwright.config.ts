@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // The end-to-end tests run against the release binary (`just test-e2e` builds
-// it), one server per test: see e2e/lux.js.
+// it), one server per test: see e2e/lux.ts.
 export default defineConfig({
   testDir: "e2e",
   outputDir: "../test-results",

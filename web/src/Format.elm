@@ -6,7 +6,7 @@ module Format exposing
 {-| Values formatted for display, the way the user's preferences say.
 
 Times are formatted by the browser, by the `<lux-time>` element in
-`main.js`: it knows each time zone's rules, so a summer date shows summer
+`main.ts`: it knows each time zone's rules, so a summer date shows summer
 time even in winter, which a fixed offset from Elm's `Time.here` can't.
 
 Sizes and rates use decimal units (1 GB is 1,000,000,000 bytes), as drive

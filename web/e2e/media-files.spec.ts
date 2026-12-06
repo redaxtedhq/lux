@@ -1,4 +1,6 @@
-import { expect, test } from "./lux.js";
+import type { Locator, Page } from "@playwright/test";
+
+import { expect, test } from "./lux.ts";
 
 test.beforeEach(async ({ lux }) => {
   await lux.addLibrary("Movies", {
@@ -11,7 +13,7 @@ test.beforeEach(async ({ lux }) => {
   await lux.scan();
 });
 
-function names(page) {
+function names(page: Page): Locator {
   return page.getByRole("table").getByRole("link");
 }
 
@@ -88,6 +90,7 @@ test("a finding links to its file", async ({ page, lux }) => {
   await page.goto("/audits");
   await page.getByRole("link", { name: "Low-bitrate 2160p video" }).click();
   await page.getByRole("link", { name: "Dune (2021)" }).click();
+
   await expect(page.getByRole("heading", { level: 1, name: "Dune (2021)" })).toBeVisible();
 });
 
@@ -116,10 +119,12 @@ test.describe("the ffprobe report", () => {
 
   test("can be copied without the clipboard API, as on plain HTTP", async ({ page }) => {
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+
     // From the keyboard: Safari doesn't focus a button that's clicked.
     const button = page.locator("lux-copy button");
     await button.focus();
     await page.keyboard.press("Enter");
+
     await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
     // Focus goes back to the button, not the off-screen text area.
     await expect(button).toBeFocused();
@@ -127,6 +132,7 @@ test.describe("the ffprobe report", () => {
 
   test("can be hidden again", async ({ page }) => {
     await page.getByRole("button", { name: "Hide the report" }).click();
+
     await expect(page.locator("#ffprobe-report")).toBeHidden();
   });
 });

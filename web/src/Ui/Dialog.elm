@@ -4,7 +4,7 @@ module Ui.Dialog exposing (view)
 stays there, and Escape closes it.
 
 Open one by rendering it, close one by not rendering it any more. The browser
-does the modal part: `<lux-modal>` (in `main.js`) calls `showModal()` on the
+does the modal part: `<lux-modal>` (in `main.ts`) calls `showModal()` on the
 `<dialog>` inside it, which Elm can't. When the browser closes the dialog
 itself (Escape), `onClose` tells the page to stop rendering it.
 

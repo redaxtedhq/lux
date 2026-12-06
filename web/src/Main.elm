@@ -23,7 +23,7 @@ import Ui.Shell
 import Url exposing (Url)
 
 
-{-| From `main.js`: `{ timeZones, browserTimeZone, searchShortcut }`, the
+{-| From `main.ts`: `{ timeZones, browserTimeZone, searchShortcut }`, the
 time zones the browser knows, the one it's in, and the search palette's
 shortcut as the platform writes it ("⌘K", "Ctrl K").
 -}

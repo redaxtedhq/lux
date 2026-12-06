@@ -1,4 +1,6 @@
-import { expect, test } from "./lux.js";
+import type { Locator, Page } from "@playwright/test";
+
+import { expect, test } from "./lux.ts";
 
 // The browser's own zone, for times without a chosen one.
 test.use({ timezoneId: "Europe/Berlin" });
@@ -11,7 +13,7 @@ test.beforeEach(async ({ lux }) => {
 const twelveHour = /\d{1,2}:\d{2} (AM|PM)/;
 const twentyFourHour = /\d{2}:\d{2}(?! [AP]M)/;
 
-function historyTime(page) {
+function historyTime(page: Page): Locator {
   return page
     .getByRole("listitem")
     .filter({ hasText: "Scan of all libraries" })
@@ -26,15 +28,18 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
 
   // Rendered by the element itself, as Format.elm would write it.
   const shown = await page.evaluate(() => {
-    const render = (attributes) => {
+    const render = (attributes: Record<string, string>) => {
       const element = document.createElement("lux-time");
       for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+
       document.body.append(element);
       const result = { text: element.textContent, title: element.title };
       element.remove();
+
       return result;
     };
-    const time = (datetime, attributes) =>
+
+    const time = (datetime: string, attributes: Record<string, string>) =>
       render({
         datetime,
         format: "date-time",
@@ -61,6 +66,7 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
       browserZone: time(summer, {}),
       unknownZone: time(summer, { "time-zone": "Mars/Olympus_Mons" }),
       invalid: time("not a time", newYork),
+      missing: render({ format: "date-time", ...newYork }),
     };
   });
 
@@ -77,6 +83,8 @@ test("<lux-time> formats times as the preferences say, with each zone's rules", 
   expect(shown.browserZone.text).toBe("Jul 1, 2026, 14:00");
   expect(shown.unknownZone.text).toBe("Jul 1, 2026, 14:00");
   expect(shown.invalid.text).toBe("");
+  // Not 1970, which is what `new Date(null)` would give.
+  expect(shown.missing.text).toBe("");
 });
 
 test("saved preferences change the times shown everywhere, and last", async ({ page }) => {
@@ -101,10 +109,11 @@ test("saved preferences change the times shown everywhere, and last", async ({ p
 test("an answer to a save made on the Settings page still counts once the page is left", async ({
   page,
 }) => {
-  let answer;
-  const answered = new Promise((resolve) => (answer = resolve));
+  const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+
   await page.route("**/api/preferences", async (route) => {
     if (route.request().method() === "PUT") await answered;
+
     await route.continue();
   });
 
@@ -123,11 +132,12 @@ test("the preferences read at startup don't undo a save that's made before they 
 }) => {
   // Holds back the first read, Main's at startup, with what the server had
   // then; lets the Settings page's own read through.
-  let release;
-  const released = new Promise((resolve) => (release = resolve));
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let reads = 0;
+
   await page.route("**/api/preferences", async (route) => {
     if (route.request().method() !== "GET" || reads++ > 0) return route.continue();
+
     const stale = await route.fetch();
     await released;
     await route.fulfill({ response: stale });
@@ -146,6 +156,7 @@ test("the preferences read at startup don't undo a save that's made before they 
   );
   release();
   await finished;
+
   // Two frames, for Elm to take the answer and draw.
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
