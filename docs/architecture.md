@@ -163,8 +163,23 @@ A library scan:
 
 Cancelling stops the walk at its next entry (or abandons it, if a stalled share has it blocked), stops spawning
 probes, and drops the running ones, which kills their ffprobe. Nothing is swept and `lastScannedAt` doesn't change.
-A shutdown (SIGTERM) cancels the running scan and waits up to five seconds for it to record that. Scans still
-`running` at startup (the process was killed) are marked failed, never resumed.
+A cancel that arrives after the last file has been handled is too late, and the library scan completes: its walk
+was complete, so the sweep is still right. SIGTERM cancels the running scan at once, refuses new ones
+(`503 shutting_down`), and waits up to five seconds for the scan to record that it was cancelled; blocking work left
+over (a walk stuck on a dead share) gets one more second before the process exits anyway. Scans still `running` at
+startup (the process was killed) are marked failed, never resumed. That happens after the port is bound, so a second
+copy started by mistake on the same port exits without touching the first one's scan.
+
+Deferred, with reasons:
+
+- Nothing stops two servers on different ports from sharing one database. The second would mark the first one's
+  scan failed, and each would run its own jobs. Lūx is one container on one NAS; an exclusive lock on the database
+  for the process's lifetime is the fix if that ever changes.
+- A walk abandoned on a stalled share keeps its blocking thread until the share answers. Repeated cancelled scans of
+  the same dead share can pile these up, up to tokio's blocking-thread limit; the next scan of a dead share would
+  wait for a thread. Rare enough on a NAS to wait for a real case.
+- If recording a scan's end fails five times in a row, it stays `running` in the database until the next start,
+  though its job has ended and another can start. The database is failing at that point anyway.
 
 **Events.** Scans publish their milestones (scan started, library scan started and finished, scan finished) on an
 in-process event bus, and keep live counts in memory, which the `GET` endpoints overlay on what's stored. Nothing
