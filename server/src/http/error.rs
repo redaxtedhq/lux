@@ -67,6 +67,10 @@ pub enum ApiError {
     #[error("no audit run has this id")]
     AuditRunNotFound,
 
+    /// Making a backup while one is being made.
+    #[error("a backup is being made; wait for it to finish")]
+    BackupRunning,
+
     /// Starting a job while the server stops.
     #[error("the server is shutting down")]
     ShuttingDown,
@@ -99,7 +103,8 @@ impl ApiError {
             | Self::NoEnabledLibraries
             | Self::ScanRunning
             | Self::ScanFinished
-            | Self::AuditRunning => StatusCode::CONFLICT,
+            | Self::AuditRunning
+            | Self::BackupRunning => StatusCode::CONFLICT,
             Self::InvalidRequest { status, .. } => *status,
             Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
@@ -122,6 +127,7 @@ impl ApiError {
             Self::AuditRunning => "audit_running",
             Self::AuditNotFound => "audit_not_found",
             Self::AuditRunNotFound => "audit_run_not_found",
+            Self::BackupRunning => "backup_running",
             Self::ShuttingDown => "shutting_down",
             Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",

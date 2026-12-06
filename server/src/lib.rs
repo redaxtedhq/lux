@@ -4,6 +4,7 @@
 //! in SQLite, and serves a JSON API plus the web app that reads it.
 
 pub mod audits;
+pub mod backup;
 pub mod config;
 pub mod db;
 pub mod events;

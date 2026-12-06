@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::backup::Backups;
 use crate::jobs::Jobs;
 use crate::probe::Ffprobe;
 
@@ -13,6 +14,7 @@ pub struct AppState {
     pub db: SqlitePool,
     pub ffprobe: Arc<Ffprobe>,
     pub jobs: Jobs,
+    pub backups: Backups,
 }
 
 impl AppState {
@@ -24,6 +26,7 @@ impl AppState {
             jobs: Jobs::new(db.clone(), ffprobe.clone(), probe_concurrency),
             db,
             ffprobe,
+            backups: Backups::default(),
         }
     }
 

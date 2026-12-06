@@ -2,6 +2,7 @@
 
 mod assets;
 mod audits;
+mod backup;
 mod error;
 pub mod events;
 pub mod extract;
@@ -57,6 +58,7 @@ fn routes(state: AppState) -> Router {
             API_TIMEOUT,
         ))
         .merge(events::routes())
+        .merge(backup::routes())
         // Last, so it covers every route.
         .method_not_allowed_fallback(method_not_allowed);
 
