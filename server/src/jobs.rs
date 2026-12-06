@@ -5,10 +5,12 @@
 //! released only once the job has recorded how it ended, so two jobs can
 //! never overlap. Audit runs will share the slot when they arrive.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -29,6 +31,8 @@ struct Inner {
     context: Context,
     current: Mutex<Option<Running>>,
     tasks: TaskTracker,
+    /// Set once shutdown begins: no job starts after it.
+    stopping: AtomicBool,
 }
 
 /// The job in the slot.
@@ -42,6 +46,9 @@ struct Running {
 pub enum StartError {
     #[error("another scan is running")]
     ScanRunning,
+
+    #[error("the server is shutting down")]
+    ShuttingDown,
 
     #[error(transparent)]
     Create(#[from] CreateError),
@@ -77,6 +84,7 @@ impl Jobs {
                 },
                 current: Mutex::new(None),
                 tasks: TaskTracker::new(),
+                stopping: AtomicBool::new(false),
             }),
         }
     }
@@ -87,7 +95,15 @@ impl Jobs {
 
     /// Records a scan of `target` and starts it in the background. Returns it
     /// as it starts.
+    ///
+    /// Recording happens in the background task too, so a request that's
+    /// dropped while waiting (its client gone, its timeout reached) can't
+    /// leave the slot taken with nothing running in it.
     pub async fn start_scan(&self, target: Target) -> Result<Scan, StartError> {
+        if self.inner.stopping.load(Ordering::Relaxed) {
+            return Err(StartError::ShuttingDown);
+        }
+
         let scan_id = ScanId::generate();
         let cancel = CancellationToken::new();
         let progress = Arc::new(Progress::default());
@@ -104,42 +120,53 @@ impl Jobs {
             });
         }
 
-        let plan =
-            match scans::create(&self.inner.context.db, scan_id, target, Timestamp::now()).await {
-                Ok(plan) => plan,
-                Err(error) => {
-                    self.release(scan_id);
-                    return Err(error.into());
-                }
-            };
-        self.events().publish(Event::ScanStarted { scan_id });
-
+        let (created, was_created) = oneshot::channel();
         let jobs = self.clone();
         self.inner.tasks.spawn(async move {
+            // Frees the slot however this ends, a panic included.
+            let _release = Release {
+                jobs: jobs.clone(),
+                scan_id,
+            };
             let context = jobs.inner.context.clone();
+
+            let plan = match scans::create(&context.db, scan_id, target, Timestamp::now()).await {
+                Ok(plan) => plan,
+                Err(error) => {
+                    // Freed first, so the caller can try again at once.
+                    jobs.release(scan_id);
+                    created.send(Err(error)).ok();
+                    return;
+                }
+            };
+            created.send(Ok(())).ok();
+            context.events.publish(Event::ScanStarted { scan_id });
+
             // A task of its own, so that if it panics, this one still records
-            // the scan's end and frees the slot.
+            // the scan's end.
             let run = tokio::spawn(run::run(context.clone(), plan, cancel, progress));
             if let Err(error) = run.await {
                 tracing::error!(scan = %scan_id, %error, "the scan stopped unexpectedly");
-                let recorded = scans::finish(
+                run::record_end(
                     &context.db,
                     scan_id,
                     ScanStatus::Failed,
                     Some("it stopped unexpectedly; the server's log has the details"),
-                    Timestamp::now(),
                 )
                 .await;
-                if let Err(error) = recorded {
-                    tracing::error!(scan = %scan_id, %error, "couldn't record the end of the scan");
-                }
                 context.events.publish(Event::ScanFinished {
                     scan_id,
                     status: ScanStatus::Failed,
                 });
             }
-            jobs.release(scan_id);
         });
+
+        match was_created.await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(error.into()),
+            // The task was dropped first: the runtime is shutting down.
+            Err(_) => return Err(StartError::ShuttingDown),
+        }
 
         // Only a library removed in the last few milliseconds (taking its
         // scan with it) leaves nothing to show.
@@ -204,13 +231,21 @@ impl Jobs {
             .filter(|scan| !scan.status.is_finished()))
     }
 
-    /// Cancels the running job and waits up to `grace` for it to record how
-    /// it ended. One that takes longer is marked failed at the next start.
-    pub async fn shutdown(&self, grace: Duration) {
+    /// Refuses new jobs and cancels the running one, without waiting. Called
+    /// as soon as the process is asked to stop, while requests still drain.
+    pub fn begin_shutdown(&self) {
+        self.inner.stopping.store(true, Ordering::Relaxed);
         if let Some(running) = &*self.lock() {
             running.progress.set_cancelling();
             running.cancel.cancel();
         }
+    }
+
+    /// [`Self::begin_shutdown`], then waits up to `grace` for the running job
+    /// to record how it ended. One that takes longer is marked failed at the
+    /// next start.
+    pub async fn shutdown(&self, grace: Duration) {
+        self.begin_shutdown();
 
         self.inner.tasks.close();
         if tokio::time::timeout(grace, self.inner.tasks.wait())
@@ -229,6 +264,7 @@ impl Jobs {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Frees the slot if `scan_id` still holds it.
     fn release(&self, scan_id: ScanId) {
         let mut current = self.lock();
         if current
@@ -237,5 +273,17 @@ impl Jobs {
         {
             *current = None;
         }
+    }
+}
+
+/// Frees the slot when dropped.
+struct Release {
+    jobs: Jobs,
+    scan_id: ScanId,
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.jobs.release(self.scan_id);
     }
 }

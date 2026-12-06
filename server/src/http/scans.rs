@@ -73,6 +73,7 @@ impl From<StartError> for ApiError {
     fn from(error: StartError) -> Self {
         match error {
             StartError::ScanRunning => Self::ScanRunning,
+            StartError::ShuttingDown => Self::ShuttingDown,
             StartError::Create(CreateError::LibraryNotFound) => Self::LibraryNotFound,
             StartError::Create(CreateError::LibraryDisabled) => Self::LibraryDisabled,
             StartError::Create(CreateError::NoEnabledLibraries) => Self::NoEnabledLibraries,

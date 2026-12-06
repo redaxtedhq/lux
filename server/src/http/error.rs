@@ -57,6 +57,10 @@ pub enum ApiError {
     #[error("another scan is running")]
     ScanRunning,
 
+    /// Starting a job while the server stops.
+    #[error("the server is shutting down")]
+    ShuttingDown,
+
     /// Cancelling a scan that has already finished.
     #[error("the scan has already finished")]
     ScanFinished,
@@ -85,6 +89,7 @@ impl ApiError {
             | Self::ScanFinished => StatusCode::CONFLICT,
             Self::InvalidRequest { status, .. } => *status,
             Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -101,6 +106,7 @@ impl ApiError {
             Self::ScanNotFound => "scan_not_found",
             Self::ScanRunning => "scan_running",
             Self::ScanFinished => "scan_finished",
+            Self::ShuttingDown => "shutting_down",
             Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",
         }

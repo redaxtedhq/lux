@@ -546,3 +546,55 @@ async fn test_scans_left_running_by_a_crash_are_failed_at_startup() {
         .unwrap();
     assert_eq!(status, "failed");
 }
+
+/// A start request dropped while it waits (its client gone) mustn't leave the
+/// slot taken with nothing in it: the scan it asked for still runs, and then
+/// the next one can start.
+#[tokio::test]
+async fn test_a_dropped_start_request_doesnt_wedge_the_slot() {
+    let harness = Harness::new().await;
+    let movies = harness.add_library("Movies", "movies").await;
+    harness.write("movies/Heat.mkv", "a");
+
+    let jobs = &harness.state.jobs;
+    let target = lux::scans::Target::Library(movies.parse().unwrap());
+    let dropped = tokio::time::timeout(Duration::ZERO, jobs.start_scan(target)).await;
+    assert!(
+        dropped.is_err(),
+        "the request should have been dropped while waiting"
+    );
+
+    let mut started = false;
+    for _ in 0..500 {
+        let (status, _) = harness
+            .post("/api/scans", json!({ "libraryId": movies }))
+            .await;
+        if status == StatusCode::ACCEPTED {
+            started = true;
+            break;
+        }
+        assert_eq!(status, StatusCode::CONFLICT);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(started, "the slot was never freed");
+    // The dropped request's scan ran too.
+    let scans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scans")
+        .fetch_one(harness.db())
+        .await
+        .unwrap();
+    assert_eq!(scans, 2);
+}
+
+#[tokio::test]
+async fn test_no_scan_starts_once_shutdown_begins() {
+    let harness = Harness::new().await;
+    harness.add_library("Movies", "movies").await;
+
+    harness.state.jobs.begin_shutdown();
+
+    let (status, body) = harness
+        .post("/api/scans", json!({ "libraryId": null }))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "shutting_down");
+}

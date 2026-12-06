@@ -79,6 +79,9 @@ pub fn walk(
     )?;
 
     while let Some(directory) = directories.pop() {
+        if stop.is_cancelled() {
+            return Err(WalkError::Cancelled);
+        }
         match fs::read_dir(&directory) {
             Ok(entries) => visit(
                 &directory,

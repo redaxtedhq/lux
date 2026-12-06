@@ -56,8 +56,17 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
     let db = db::open(&config.database_path).await?;
     tracing::info!(path = %config.database_path.display(), "opened the database");
 
+    let listener = TcpListener::bind(config.listen_addr)
+        .await
+        .map_err(|source| StartupError::Bind {
+            addr: config.listen_addr,
+            source,
+        })?;
+
     // Scans that were running when the process last stopped are over, and
-    // aren't resumed: scans only ever start because the user asked.
+    // aren't resumed: scans only ever start because the user asked. After
+    // binding, so a second copy started by mistake on the same port stops
+    // before it can mark the first one's scan failed.
     let interrupted = scans::mark_interrupted(&db, Timestamp::now())
         .await
         .map_err(StartupError::Interrupted)?;
@@ -67,13 +76,6 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
             "marked scans interrupted by the last stop as failed"
         );
     }
-
-    let listener = TcpListener::bind(config.listen_addr)
-        .await
-        .map_err(|source| StartupError::Bind {
-            addr: config.listen_addr,
-            source,
-        })?;
 
     tracing::info!(
         version = VERSION,
@@ -85,12 +87,18 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
     let state = AppState::new(db.clone(), ffprobe, config.probe_concurrency);
     let jobs = state.jobs.clone();
 
+    let stopping = jobs.clone();
     axum::serve(listener, http::router(state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // At once, rather than once requests have drained: ffprobe
+            // stops, and no new scan starts.
+            stopping.begin_shutdown();
+        })
         .await
         .map_err(StartupError::Serve)?;
 
-    // Stops ffprobe and records the scan as cancelled.
+    // Waits for the scan to record that it was cancelled.
     jobs.shutdown(SCAN_STOP_GRACE).await;
 
     // Checkpoints the WAL into the database file and runs `PRAGMA optimize`.
