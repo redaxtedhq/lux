@@ -38,6 +38,10 @@ pub enum ApiError {
     #[error("no library has this id")]
     LibraryNotFound,
 
+    /// Moving or removing a library while it's scanned.
+    #[error("a scan of this library is running; wait for it to finish, or cancel it")]
+    LibraryScanning,
+
     /// Well-formed values the user should correct.
     #[error("some fields are invalid")]
     ValidationFailed(FieldErrors),
@@ -53,6 +57,7 @@ impl ApiError {
         match self {
             Self::RouteNotFound | Self::LibraryNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            Self::LibraryScanning => StatusCode::CONFLICT,
             Self::InvalidRequest { status, .. } => *status,
             Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -65,6 +70,7 @@ impl ApiError {
             Self::MethodNotAllowed(_) => "method_not_allowed",
             Self::InvalidRequest { .. } => "invalid_request",
             Self::LibraryNotFound => "library_not_found",
+            Self::LibraryScanning => "library_scanning",
             Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",
         }
@@ -109,6 +115,7 @@ impl From<SaveError> for ApiError {
         match error {
             SaveError::NotFound => Self::LibraryNotFound,
             SaveError::Invalid(fields) => Self::ValidationFailed(fields),
+            SaveError::Scanning => Self::LibraryScanning,
             SaveError::Database(error) => error.into(),
         }
     }

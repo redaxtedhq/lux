@@ -69,11 +69,9 @@ async fn remove(
     State(state): State<AppState>,
     Path(id): Path<LibraryId>,
 ) -> Result<StatusCode, ApiError> {
-    if libraries::delete(&state.db, id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::LibraryNotFound)
-    }
+    libraries::remove(&state.db, id).await?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
