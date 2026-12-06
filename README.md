@@ -30,6 +30,7 @@ Environment variables, read at startup. Invalid values stop the server with a me
 | `LUX_HOST`               | `127.0.0.1`     | IP address to listen on. Use `0.0.0.0` in a container.                         |
 | `LUX_PORT`               | `8040`          | Port to listen on.                                                             |
 | `LUX_LOG`                | `warn,lux=info` | Log filter in [`tracing` syntax][filter], e.g. `lux=debug,tower_http=debug`.   |
+| `LUX_DATABASE_PATH`      | `lux.db`        | The SQLite database, created if missing. Keep it on a local disk, not a share. |
 | `LUX_FFPROBE_PATH`       | `ffprobe`       | The ffprobe binary, or a command on `PATH`. Checked at startup.                |
 | `LUX_PROBE_TIMEOUT_SECS` | `60`            | How long probing one file may take before it's stopped and recorded as failed. |
 

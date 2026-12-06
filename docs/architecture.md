@@ -89,7 +89,12 @@ A field-by-field comparison of the old parser and the new one over the ten fixtu
 differences.
 
 - File sizes are native 64-bit integers, not text.
-- Search uses SQLite FTS5 with ranking instead of `LIKE '%q%'`.
+- Search uses SQLite FTS5 with ranking instead of `LIKE '%q%'`: every word must match as a prefix of a word in the
+  file's path, accents and case are ignored, and matches in the file name rank first.
+- Only the latest probe of each file is kept; the old app kept every probe's raw JSON forever.
+- A file whose probe fails is stored (with the reason) instead of being skipped until it changes. Its earlier streams
+  are dropped, since they describe a file that has since changed.
+- Tables are STRICT, so SQLite rejects a value of the wrong type instead of storing it.
 - Live progress over SSE replaces polling the dashboard every three seconds.
 
 ## Roadmap
@@ -100,7 +105,7 @@ One branch and pull request per milestone.
 | --- | -------------------------------------------------------------------------------------- | ------ |
 | M1  | Skeleton: server, web app, embedded assets, dev loop, tooling                          | done   |
 | M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
-| M3  | Persistence: schema, migrations, repositories, FTS5                                    |        |
+| M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    |        |
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation                   |        |
 | M6  | Audits: the rules, rewritten against the typed audio format                            |        |
