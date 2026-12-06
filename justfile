@@ -20,20 +20,22 @@ setup:
     pnpm --dir web install
 
 # Run the server and the web app together; open http://localhost:5173
-dev:
+dev: (_require "watchexec" "cargo" "pnpm" "elm")
     #!/usr/bin/env bash
     set -euo pipefail
+    # If either half exits, stop the other: a web app with no server behind it
+    # looks like it works until the first API call.
     trap 'kill 0' EXIT
     just dev-server &
     just dev-web &
-    wait
+    wait -n
 
 # Run only the server, restarting it when server code changes
-dev-server:
+dev-server: (_require "watchexec" "cargo")
     watchexec --restart --watch server --exts rs,toml,sql -- cargo run
 
 # Run only the Vite dev server, which proxies /api to the server
-dev-web:
+dev-web: (_require "pnpm" "elm")
     pnpm --dir web dev
 
 # ── Build ─────────────────────────────────────────────────────────────────
@@ -106,3 +108,15 @@ clean:
 git-clean:
     git remote prune origin
     git branch -vv | awk '/: gone]/ {print $1}' | xargs -r git branch --delete
+
+# Fail early, with the fix, when a tool from the dev shell is missing
+[private]
+_require +tools:
+    #!/usr/bin/env bash
+    missing=()
+    for tool in {{ tools }}; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+    if (( ${#missing[@]} )); then
+        echo "error: not found: ${missing[*]}" >&2
+        echo "The dev shell is missing or stale. Run 'direnv reload' (or re-enter 'nix develop')." >&2
+        exit 1
+    fi
