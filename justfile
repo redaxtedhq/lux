@@ -63,7 +63,7 @@ run: build
 
 # ── Check ─────────────────────────────────────────────────────────────────
 
-# Everything CI checks: formatting, lints, types, tests, the release build and the end-to-end tests
+# Everything CI checks but the image (see docker-smoke): formats, lints, types, tests, the release build, end-to-end tests
 ci: fmt-check lint check test build test-e2e
 
 # Type-check the server and the web app
