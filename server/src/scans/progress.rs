@@ -12,7 +12,9 @@ use crate::ids::LibraryScanId;
 #[derive(Debug, Default)]
 pub struct Progress {
     cancelling: AtomicBool,
-    current: Mutex<Option<(LibraryScanId, Arc<LibraryProgress>)>>,
+    /// Every library scan that has started. Earlier ones are kept, since a
+    /// read of the database can still show one running just after it ended.
+    libraries: Mutex<Vec<(LibraryScanId, Arc<LibraryProgress>)>>,
 }
 
 impl Progress {
@@ -23,7 +25,10 @@ impl Progress {
     /// Starts counting for the library scan that's starting.
     pub fn start_library(&self, id: LibraryScanId) -> Arc<LibraryProgress> {
         let library = Arc::new(LibraryProgress::default());
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, library.clone()));
+        self.libraries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, library.clone()));
 
         library
     }
@@ -33,18 +38,16 @@ impl Progress {
         scan.is_cancelling =
             scan.status == ScanStatus::Running && self.cancelling.load(Ordering::Relaxed);
 
-        let current = self
-            .current
+        let live = self
+            .libraries
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some((id, live)) = current
-            && let Some(library) = scan
-                .libraries
-                .iter_mut()
-                .find(|library| library.id == id && library.status == LibraryScanStatus::Running)
-        {
-            library.files = live.counts();
+            .unwrap_or_else(PoisonError::into_inner);
+        for library in &mut scan.libraries {
+            if library.status == LibraryScanStatus::Running
+                && let Some((_, counts)) = live.iter().find(|(id, _)| *id == library.id)
+            {
+                library.files = counts.counts();
+            }
         }
     }
 }

@@ -171,15 +171,18 @@ impl Jobs {
 
     /// The scan, with its live counts while it runs.
     pub async fn scan(&self, id: ScanId) -> Result<Option<Scan>, sqlx::Error> {
-        let Some(mut scan) = scans::find(&self.inner.context.db, id).await? else {
-            return Ok(None);
-        };
-
+        // Taken before reading the database: a scan that finishes in between
+        // frees the slot, but what was read may still show it running, and
+        // then needs these counts.
         let progress = self
             .lock()
             .as_ref()
             .filter(|running| running.scan_id == id)
             .map(|running| running.progress.clone());
+
+        let Some(mut scan) = scans::find(&self.inner.context.db, id).await? else {
+            return Ok(None);
+        };
         if let Some(progress) = progress {
             progress.apply(&mut scan);
         }

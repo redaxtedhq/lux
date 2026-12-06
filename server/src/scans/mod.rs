@@ -22,7 +22,7 @@ pub(crate) mod run;
 mod store;
 pub mod walk;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use progress::{LibraryProgress, Progress};
 pub use store::{
@@ -32,6 +32,20 @@ pub use store::{
 
 use crate::ids::{LibraryId, LibraryScanId, ScanId};
 use crate::timestamp::Timestamp;
+
+/// What the user asks to scan: the body of `POST /api/scans`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartScan {
+    /// One library, which must be enabled, or `None` for every enabled one.
+    pub library_id: Option<LibraryId>,
+}
+
+impl StartScan {
+    pub fn target(self) -> Target {
+        self.library_id.map_or(Target::All, Target::Library)
+    }
+}
 
 /// A scan, as the API shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

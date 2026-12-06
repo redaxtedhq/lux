@@ -6,6 +6,7 @@ pub mod extract;
 mod health;
 mod libraries;
 mod request_id;
+mod scans;
 
 use std::any::Any;
 use std::time::Duration;
@@ -43,6 +44,7 @@ fn routes(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::show))
         .merge(libraries::routes())
+        .merge(scans::routes())
         .method_not_allowed_fallback(method_not_allowed)
         // Applies to JSON endpoints only. Streaming responses (server events,
         // backup downloads) are mounted outside this router when they arrive.
