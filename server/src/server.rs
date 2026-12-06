@@ -62,6 +62,12 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
             addr: config.listen_addr,
             source,
         })?;
+    // The address bound, which differs from the one asked for with port 0
+    // (a free port, as the end-to-end tests ask for).
+    let addr = listener.local_addr().map_err(|source| StartupError::Bind {
+        addr: config.listen_addr,
+        source,
+    })?;
 
     // Jobs that were running when the process last stopped are over, and
     // aren't resumed: jobs only ever start because the user asked. After
@@ -91,8 +97,7 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
     tracing::info!(
         version = VERSION,
         commit = COMMIT,
-        "listening on http://{}",
-        config.listen_addr
+        "listening on http://{addr}"
     );
 
     let state = AppState::new(db.clone(), ffprobe, config.probe_concurrency);
