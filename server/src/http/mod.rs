@@ -3,6 +3,7 @@
 mod assets;
 mod audits;
 mod error;
+pub mod events;
 pub mod extract;
 mod health;
 mod libraries;
@@ -47,13 +48,15 @@ fn routes(state: AppState) -> Router {
         .merge(libraries::routes())
         .merge(scans::routes())
         .merge(audits::routes())
-        .method_not_allowed_fallback(method_not_allowed)
-        // Applies to JSON endpoints only. Streaming responses (server events,
-        // backup downloads) are mounted outside this router when they arrive.
+        // Applies to the routes above, the JSON endpoints. Streams, which
+        // run for as long as the client listens, are added after it.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::SERVICE_UNAVAILABLE,
             API_TIMEOUT,
-        ));
+        ))
+        .merge(events::routes())
+        // Last, so it covers every route.
+        .method_not_allowed_fallback(method_not_allowed);
 
     Router::new()
         .nest("/api", api)

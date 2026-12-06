@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 axum = "0.8.9"
+# Stream combinators, for the server-sent events stream.
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
