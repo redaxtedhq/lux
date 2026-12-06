@@ -80,7 +80,12 @@ async fn stream(
     })
     .take_until(state.jobs.stopping());
 
-    Sse::new(messages).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+    // A comment first, so the body starts at once: Firefox doesn't report a
+    // stream open until some of it arrives, so its pages caught up (and its
+    // end-to-end tests waited) until the first keep-alive.
+    let opening = futures_util::stream::once(async { Ok(sse::Event::default().comment("open")) });
+
+    Sse::new(opening.chain(messages)).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }
 
 #[cfg(test)]
@@ -109,7 +114,12 @@ mod tests {
             "text/event-stream"
         );
 
-        response.into_body()
+        // The stream opens with a comment, so browsers see a body at once.
+        let mut body = response.into_body();
+        let opening = next(&mut body).await.expect("the stream is open");
+        assert_eq!(std::str::from_utf8(&opening).unwrap(), ": open\n\n");
+
+        body
     }
 
     /// The next chunk of the stream, or `None` once it has ended.
