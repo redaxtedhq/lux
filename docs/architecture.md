@@ -363,6 +363,17 @@ The web app formats times in the browser, with `Intl`, through the `<lux-time>` 
 each zone's rules, so a July date shows summer time in December. (Elm's `Time.here` is today's offset, which was
 an hour off for dates across a daylight-saving change.) Each time's full form and zone are in its tooltip.
 
+`Main` makes every save, so its answer arrives even when the user has left the Settings page by then. Saves are
+numbered and only the latest one's answer is taken, and the startup read is dropped once a save has been made, so an
+older answer can't replace newer preferences. The form can't be changed while a save is on its way.
+
+Deferred, with reasons:
+
+- `<lux-time>`'s output (each format, summer and winter dates, midnight, an unknown zone) was checked in a browser,
+  not by an automated test: the web app has no JavaScript test runner. M9's end-to-end tests cover it.
+- The order in which `Main` takes preference answers was checked in a browser, with a delayed save, rather than by a
+  unit test: `Main` needs a `Browser.Navigation.Key`, which tests can't make. Also M9.
+
 ### Backup
 
 | Method and path   | Success                     | Errors           |
@@ -373,8 +384,10 @@ A consistent copy of the whole database (the libraries, every probe, the history
 `lux-YYYY-MM-DD.sqlite`, the date in UTC. It's made with `VACUUM INTO` in one read transaction, so a scan saving
 files meanwhile doesn't tear it, into a temporary file beside the database, which is unlinked as soon as it's open:
 nothing is left behind however the download ends. One copy is made at a time; the lock covers the copying, not the
-sending. A `GET`, so a plain link downloads it, outside the JSON endpoints' timeout. It needs free space beside the
-database as large as the database.
+sending. The copy runs in a task of its own that holds the lock and cleans up, since SQLite goes on copying when the
+request is abandoned; a copy a stopped process left is deleted at the next start. A `GET`, so a plain link
+downloads it, outside the JSON endpoints' timeout; the download is cut short when the server begins to stop, which
+would otherwise wait for it. It needs free space beside the database as large as the database.
 
 Restoring is by hand: stop Lūx, put the file where `LUX_DATABASE_PATH` points, delete the `-wal` and `-shm` files
 beside it if there are any (they belong to the old database), and start Lūx. Migrations bring an older backup up to
@@ -396,7 +409,7 @@ date.
 - Times arrive as ISO-8601 strings and are decoded to `Time.Posix`. `Format` shows them through `<lux-time>`
   (see "Preferences"), and groups numbers, the way the preferences say. `Main` loads the preferences at start and
   uses the defaults until they arrive; the Settings page loads its own copy, so it can't save the defaults over
-  them.
+  them, and `Main` saves them.
 - Pages that show what jobs change subscribe to `EventStream`, the ports `main.js` feeds from `GET /api/events`.
   Nothing polls.
 
