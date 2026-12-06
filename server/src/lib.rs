@@ -9,6 +9,7 @@ pub mod config;
 pub mod dashboard;
 pub mod db;
 pub mod events;
+pub mod healthcheck;
 pub mod history;
 pub mod http;
 pub mod ids;
