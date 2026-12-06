@@ -15,13 +15,15 @@ import Page.MediaFile
 import Page.MediaFiles
 import Page.Settings
 import Route exposing (Route)
+import SearchPalette
 import Ui.Page
 import Ui.Shell
 import Url exposing (Url)
 
 
-{-| From `main.js`: `{ timeZones, browserTimeZone }`, the time zones the
-browser knows and the one it's in.
+{-| From `main.js`: `{ timeZones, browserTimeZone, searchShortcut }`, the
+time zones the browser knows, the one it's in, and the search palette's
+shortcut as the platform writes it ("⌘K", "Ctrl K").
 -}
 main : Program Decode.Value Model Msg
 main =
@@ -62,6 +64,10 @@ type alias Model =
     -- Whether the server's event stream is open. Pages listen to it
     -- themselves; this is for saying when live updates have stopped.
     , stream : Stream
+
+    -- Over whatever page is shown, when it's open.
+    , palette : SearchPalette.Model
+    , searchShortcut : String
     }
 
 
@@ -105,6 +111,10 @@ init flags url key =
       , preferenceSaves = 0
       , visits = 0
       , stream = Connecting
+      , palette = SearchPalette.closed
+      , searchShortcut =
+            Decode.decodeValue (Decode.field "searchShortcut" Decode.string) flags
+                |> Result.withDefault "Ctrl K"
       }
     , Cmd.batch
         [ pageCmd
@@ -163,6 +173,7 @@ type Msg
       -- With the save they answer.
     | PreferencesSaved Int (Result Api.Error Preferences)
     | StreamUpdated EventStream.Message
+    | PaletteMsg SearchPalette.Msg
       -- With the visit they belong to.
     | LibrariesMsg Int Page.Libraries.Msg
     | MediaFilesMsg Int Page.MediaFiles.Msg
@@ -186,30 +197,32 @@ update msg model =
                 route =
                     Route.fromUrl url
             in
-            case ( model.route, route, model.page ) of
-                ( Just (Route.Audit before), Just (Route.Audit after), Audit page ) ->
-                    if before.slug == after.slug then
-                        -- Another page of the same findings.
-                        Page.Audit.goTo after.page page
-                            |> wrap Audit (AuditMsg model.visits)
-                            |> Tuple.mapFirst (\audit -> { model | route = route, page = audit })
+            -- Wherever the user went, the palette's job is done.
+            Tuple.mapFirst (\changed -> { changed | palette = SearchPalette.closed }) <|
+                case ( model.route, route, model.page ) of
+                    ( Just (Route.Audit before), Just (Route.Audit after), Audit page ) ->
+                        if before.slug == after.slug then
+                            -- Another page of the same findings.
+                            Page.Audit.goTo after.page page
+                                |> wrap Audit (AuditMsg model.visits)
+                                |> Tuple.mapFirst (\audit -> { model | route = route, page = audit })
 
-                    else
-                        enter route model
+                        else
+                            enter route model
 
-                ( Just (Route.MediaFiles _), Just (Route.MediaFiles after), MediaFiles page ) ->
-                    -- Another search, filter or page of the files.
-                    Page.MediaFiles.changed after page
-                        |> wrap MediaFiles (MediaFilesMsg model.visits)
-                        |> Tuple.mapFirst (\files -> { model | route = route, page = files })
+                    ( Just (Route.MediaFiles _), Just (Route.MediaFiles after), MediaFiles page ) ->
+                        -- Another search, filter or page of the files.
+                        Page.MediaFiles.changed after page
+                            |> wrap MediaFiles (MediaFilesMsg model.visits)
+                            |> Tuple.mapFirst (\files -> { model | route = route, page = files })
 
-                _ ->
-                    if route == model.route then
-                        -- Same page (a query or fragment changed): keep its state.
-                        ( model, Cmd.none )
+                    _ ->
+                        if route == model.route then
+                            -- Same page (a query or fragment changed): keep its state.
+                            ( model, Cmd.none )
 
-                    else
-                        enter route model
+                        else
+                            enter route model
 
         ( GotBuild result, _ ) ->
             -- The build is a nicety in the sidebar; without it there's simply
@@ -243,6 +256,15 @@ update msg model =
                   }
                 , Cmd.none
                 )
+
+        ( PaletteMsg paletteMsg, _ ) ->
+            let
+                ( palette, cmd, navigation ) =
+                    SearchPalette.update paletteMsg model.palette
+            in
+            ( { model | palette = palette }
+            , Cmd.batch [ Cmd.map PaletteMsg cmd, navigate model.key navigation ]
+            )
 
         ( StreamUpdated EventStream.Opened, _ ) ->
             ( { model | stream = Open }, Cmd.none )
@@ -377,6 +399,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ EventStream.listen StreamUpdated
+        , SearchPalette.subscriptions PaletteMsg
         , case model.page of
             Libraries _ ->
                 Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions
@@ -417,8 +440,11 @@ view model =
             { route = model.route
             , build = model.build
             , isDisconnected = model.stream == Lost
+            , onSearch = PaletteMsg SearchPalette.ShortcutPressed
+            , searchShortcut = model.searchShortcut
             }
             content
+        , SearchPalette.view model.preferences model.palette |> Html.map PaletteMsg
         ]
     }
 

@@ -5,22 +5,27 @@ running build, and the page content beside it.
 -}
 
 import Api
-import Html exposing (Html, a, div, img, li, main_, nav, p, span, text, ul)
-import Html.Attributes exposing (alt, attribute, class, classList, src)
+import Html exposing (Html, a, button, div, img, kbd, li, main_, nav, p, span, text, ul)
+import Html.Attributes exposing (alt, attribute, class, classList, src, type_)
+import Html.Events exposing (onClick)
 import Route exposing (Route)
 import Ui.Icon as Icon exposing (Icon)
 
 
-type alias Config =
+type alias Config msg =
     { route : Maybe Route
     , build : Maybe Api.Build
 
     -- The server can't be reached, so what's shown isn't kept up to date.
     , isDisconnected : Bool
+
+    -- Opens the search palette, and the keys that do the same ("⌘K").
+    , onSearch : msg
+    , searchShortcut : String
     }
 
 
-view : Config -> List (Html msg) -> Html msg
+view : Config msg -> List (Html msg) -> Html msg
 view config content =
     div []
         [ sidebar config
@@ -42,18 +47,41 @@ disconnected =
         [ text "Can't reach the Lūx server, so this page isn't being kept up to date. It catches up once the server is back." ]
 
 
-sidebar : Config -> Html msg
+sidebar : Config msg -> Html msg
 sidebar config =
     div [ class "fixed inset-y-0 z-50 flex w-72 flex-col" ]
         [ div [ class "flex grow flex-col gap-y-5 overflow-y-auto border-r border-gray-200 bg-white px-6" ]
             [ div [ class "flex h-16 shrink-0 items-center" ]
                 [ img [ src "/logo.svg", alt "Lūx", class "h-8 w-auto" ] [] ]
+            , searchButton config
             , nav [ class "flex flex-1 flex-col" ]
                 [ ul [ attribute "role" "list", class "-mx-2 flex-1 space-y-1" ]
                     (List.map (navItem config.route) navigation)
                 ]
             , buildInfo config.build
             ]
+        ]
+
+
+{-| Looks like a search field, and opens the search palette.
+-}
+searchButton : Config msg -> Html msg
+searchButton config =
+    button
+        [ type_ "button"
+        , onClick config.onSearch
+        , attribute "aria-keyshortcuts"
+            (if String.startsWith "⌘" config.searchShortcut then
+                "Meta+K"
+
+             else
+                "Control+K"
+            )
+        , class "-mx-2 flex cursor-pointer items-center gap-x-3 rounded-md px-2 py-1.5 text-sm/6 text-gray-500 ring-1 ring-gray-200 hover:ring-gray-300"
+        ]
+        [ Icon.view "size-5 shrink-0 text-gray-400" Icon.search
+        , span [ class "flex-1 text-left" ] [ text "Search" ]
+        , kbd [ class "font-sans text-xs text-gray-400" ] [ text config.searchShortcut ]
         ]
 
 

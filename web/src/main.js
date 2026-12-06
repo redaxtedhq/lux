@@ -169,8 +169,10 @@ function formatTime(time, { withTime, dateFormat, timeFormat, timeZone }) {
   return dateFormat === "year_month_day" ? `${date} ${clock}` : `${date}, ${clock}`;
 }
 
-const app = Elm.Main.init({ flags: timeZones() });
+const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
+const app = Elm.Main.init({ flags: { ...timeZones(), searchShortcut: isApple ? "⌘K" : "Ctrl K" } });
 followEvents(app.ports);
+listenForSearch(app.ports);
 
 // The zones to choose from in Settings, and the browser's own.
 function timeZones() {
@@ -211,4 +213,37 @@ function followEvents(ports) {
   };
 
   open();
+}
+
+// The search palette's shortcuts: ⌘K (Ctrl K elsewhere) from anywhere, and
+// "/" outside a text field. They're caught here so that the browser doesn't
+// act on them too (Ctrl K focuses its address bar in some browsers). See
+// SearchPalette.elm.
+function listenForSearch(ports) {
+  if (!ports?.searchShortcutPressed) return;
+
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    const modifier = isApple ? event.metaKey : event.ctrlKey;
+    const isPalette =
+      modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
+    const isSlash =
+      event.key === "/" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !isTyping(event.target);
+    if (!isPalette && !isSlash) return;
+    // Not over another modal (a library's form), nor over the palette itself.
+    if (document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    ports.searchShortcutPressed.send(null);
+  });
+}
+
+function isTyping(target) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.closest("input, textarea, select") !== null)
+  );
 }
