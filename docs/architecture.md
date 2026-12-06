@@ -121,9 +121,7 @@ under its path. The check runs in the same write transaction a scan uses to star
 between. A library still waiting for its turn can be moved (the scan reads its path when the turn comes) or removed
 (the scan skips it).
 
-Known gaps, deliberately left for later: times are shown with the browser's current UTC offset, which is wrong by an
-hour for dates on the other side of a daylight-saving change (M7b, with the formatting preferences). The overlap
-check sees symbolic links, but not bind mounts, nor a link created after the library was saved; and the recheck
+Known gaps, deliberately left for later: the overlap check sees symbolic links, but not bind mounts, nor a link created after the library was saved; and the recheck
 inside the write's transaction compares text only. All of these can make one directory's files appear in two libraries under two
 paths, never move a file from one library to another, since files are identified by path.
 
@@ -200,8 +198,9 @@ findingCount }`, with `severity` one of `info`, `warning`, `error`, and `finding
 completed. Slugs are kebab-case, since they're in URLs, and are the old app's. The `Overview` is `{ lastRun,
 isOutdated, audits }`: the latest completed run (the one the findings are from), whether files have been added or
 probed again since it started, and every audit, errors first. A `Finding` is `{ mediaFileId, fileName, path,
-libraryId, libraryName }`. An `AuditRun` is `{ id, status, error, startedAt, finishedAt }`, with `status` one of
-`running`, `completed`, `failed`.
+libraryId, libraryName }`. An `AuditRun` is `{ id, status, error, startedAt, finishedAt, findingCount }`, with
+`status` one of `running`, `completed`, `failed`, and `findingCount` the findings a completed run made (a file once
+per audit it breaks), `null` otherwise.
 
 The user runs every audit at once, from the Audits page: never after a scan, never on a timer. A run is a job: it
 takes the one slot, so it never runs alongside a scan, and neither starts while the other runs. It evaluates every
@@ -295,9 +294,95 @@ gives up for good when an attempt gets an answer that isn't a stream (a proxy's 
 `main.js` reopens it, waiting from one second up to 30 between attempts. The shell says when the server can't be
 reached.
 
+### Media files
+
+| Method and path                     | Success                         | Errors                                    |
+| ----------------------------------- | ------------------------------- | ----------------------------------------- |
+| `GET /api/media-files`              | `Page<MediaFileSummary>`        | `invalid_request`                         |
+| `GET /api/media-files/{id}`         | `MediaFile`                     | `media_file_not_found`                    |
+| `GET /api/media-files/{id}/ffprobe` | the report, as ffprobe wrote it | `media_file_not_found`, `probe_not_found` |
+
+The list takes `?q=`, `?libraryId=` and `?probeFailed=` (`true` or `false`) beside the page. Without `q` it's by
+file name, ignoring case, then path; with `q` it's best match first (FTS5's bm25, a match in the file name counting
+ten times one elsewhere in the path). Every word of `q` must match as a prefix of a word in the path, accents and
+case aside; FTS5's syntax is searched for as text. A blank `q` is no search, and one without letters or digits
+finds nothing.
+
+A `MediaFileSummary` is `{ id, libraryId, libraryName, name, displayName, path, sizeBytes, durationMs, probedAt,
+probeError, video, audio }`: `displayName` is the name without its extension, `probeError` why the last probe
+failed (`null` if it worked), `video` the main video track as `{ codec, codecLabel, width, height, resolution,
+resolutionLabel, hdrFormat, hdrLabel }` and `audio` one main audio track (the first default, or the first) as `{
+format, formatLabel, immersive, immersiveLabel, layout, layoutLabel, language }`, each `null` without one. A
+`MediaFile` adds `modifiedAt`, `createdAt`, `updatedAt`, the `probe` (`{ ffprobeVersion, parserVersion, tookMs,
+container, containerLabel, durationMs, bitRateBps, video, audio, subtitles }` with every track's raw and derived
+values, or `null` after a failed probe) and `findings`, the audits it breaks as `{ slug, name, severity }`, in the
+audits' order.
+
+Every derived value comes with a `…Label` to show: "HEVC", "2160p" (by width: 3000 and up; 1800 for 1080p, 1200
+for 720p, otherwise SD), "Dolby Vision", "DTS-HD MA", "Dolby Atmos", "7.1", "PGS". The web app shows labels and
+groups by values, and doesn't know the rules behind either.
+
+### History
+
+| Method and path    | Success              | Errors            |
+| ------------------ | -------------------- | ----------------- |
+| `GET /api/history` | `Page<HistoryEntry>` | `invalid_request` |
+
+The scans and audit runs together, newest first by when they started. Each entry is the job as its own endpoint
+shows it (a running scan with its live counts), with `type`: `scan` or `audit_run`.
+
+### Dashboard
+
+| Method and path      | Success     | Errors |
+| -------------------- | ----------- | ------ |
+| `GET /api/dashboard` | `Dashboard` |        |
+
+`{ totals, libraries, video, audio, audits, recentlyProbed }`. `totals` is `{ files, sizeBytes, durationMs,
+probeFailures }`; each library has the same, with `libraryId`, `name`, `isEnabled` and `lastScan` (`{ scanId,
+status, error, finishedAt }` of its latest finished library scan, or `null`). `video` is `{ resolutions,
+hdrFormats, codecs }` and `audio` `{ formats, immersive, layouts }`, each a list of `{ key, label, files }`, most
+files first, counting each file's main video and main audio track; files without one aren't counted, and the
+layouts gather every unusual channel count under `other`. `audits` is `{ lastRun, isOutdated, files }`, with
+`files` (`{ error, warning, info }`, `null` until a run has completed) counting each file that breaks an audit once,
+under the most severe one. `recentlyProbed` is the ten files probed last, as summaries.
+
+### Preferences
+
+| Method and path        | Success       | Errors                                 |
+| ---------------------- | ------------- | -------------------------------------- |
+| `GET /api/preferences` | `Preferences` |                                        |
+| `PUT /api/preferences` | `Preferences` | `validation_failed`, `invalid_request` |
+
+`{ dateFormat, timeFormat, numberFormat, timeZone }`: `month_day_year` ("Dec 6, 2026"), `day_month_year` ("6 Dec
+2026") or `year_month_day` ("2026-12-06"); `twenty_four_hour` ("14:05") or `twelve_hour` ("2:05 PM");
+`comma_period` ("1,234.5"), `period_comma` ("1.234,5") or `space_comma` ("1 234,5"); and an IANA zone name, or
+`null` for the browser's. One row, which `PUT` replaces whole. The server checks the zone's shape only (`Area/City`
+in letters, digits and `_+-`); the browser does the formatting, and shows a zone it doesn't know in its own.
+
+The web app formats times in the browser, with `Intl`, through the `<lux-time>` element in `main.js`: it knows
+each zone's rules, so a July date shows summer time in December. (Elm's `Time.here` is today's offset, which was
+an hour off for dates across a daylight-saving change.) Each time's full form and zone are in its tooltip.
+
+### Backup
+
+| Method and path   | Success                     | Errors           |
+| ----------------- | --------------------------- | ---------------- |
+| `GET /api/backup` | the database, as a download | `backup_running` |
+
+A consistent copy of the whole database (the libraries, every probe, the history, the preferences) as
+`lux-YYYY-MM-DD.sqlite`, the date in UTC. It's made with `VACUUM INTO` in one read transaction, so a scan saving
+files meanwhile doesn't tear it, into a temporary file beside the database, which is unlinked as soon as it's open:
+nothing is left behind however the download ends. One copy is made at a time; the lock covers the copying, not the
+sending. A `GET`, so a plain link downloads it, outside the JSON endpoints' timeout. It needs free space beside the
+database as large as the database.
+
+Restoring is by hand: stop Lūx, put the file where `LUX_DATABASE_PATH` points, delete the `-wal` and `-shm` files
+beside it if there are any (they belong to the old database), and start Lūx. Migrations bring an older backup up to
+date.
+
 ## Web app
 
-- `Main` owns routing, the build and the time zone, and hosts one page at a time. A page with state is a
+- `Main` owns routing, the build and the preferences, and hosts one page at a time. A page with state is a
   `Page.*` module with its own `Model`, `Msg`, `init`, `update` and `view`; it's initialized when its route is
   entered. `Main` counts the pages entered and tags each page's messages with its visit, dropping those of an
   earlier one: a response that arrives after the user left a page and came back belongs to a page that's gone.
@@ -308,8 +393,10 @@ reached.
 - Shared view code lives in `Ui.*`. Modals are `Ui.Dialog`: rendering it opens a native modal `<dialog>` (through
   the `<lux-modal>` custom element in `main.js`, since Elm can't call `showModal()`), and Escape or Cancel closes
   it.
-- Times arrive as ISO-8601 strings, are decoded to `Time.Posix`, and are shown in the browser's time zone by
-  `Format`.
+- Times arrive as ISO-8601 strings and are decoded to `Time.Posix`. `Format` shows them through `<lux-time>`
+  (see "Preferences"), and groups numbers, the way the preferences say. `Main` loads the preferences at start and
+  uses the defaults until they arrive; the Settings page loads its own copy, so it can't save the defaults over
+  them.
 - Pages that show what jobs change subscribe to `EventStream`, the ports `main.js` feeds from `GET /api/events`.
   Nothing polls.
 
@@ -379,11 +466,12 @@ One branch and pull request per milestone.
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
-| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | M7a    |
+| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
 | M8  | The rest of the web app: components, pages, search palette                             |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
-M7 ships as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
-search, history, the dashboard, preferences with the Settings page, and backup.
+M7 shipped as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
+search, history, the dashboard, preferences with the Settings page, and backup. The web app has decoders for media
+files, history and the dashboard, checked against the contract; their requests come with their pages in M8.
 
 [^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".
