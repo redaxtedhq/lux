@@ -1,0 +1,41 @@
+version: 2
+
+# Weekly version updates keep maintenance manageable. Security updates, when
+# enabled in GitHub, run independently of this schedule and these PR limits.
+# Docker base-image updates are intentionally manual so toolchain changes can
+# stay aligned with Nix and the web Node/pnpm version pins.
+updates:
+  - package-ecosystem: cargo
+    # The workspace manifest and Cargo.lock live at the repository root.
+    directory: /
+    assignees:
+      - rhoskal
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      cargo-patches:
+        patterns:
+          - "*"
+        # Before 1.0, even a minor release can contain breaking changes.
+        # Leave minor and major updates as individual PRs for closer review.
+        update-types:
+          - patch
+
+  # Dependabot uses the npm ecosystem for pnpm, including pnpm-lock.yaml.
+  - package-ecosystem: npm
+    directory: /web
+    assignees:
+      - rhoskal
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
