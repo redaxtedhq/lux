@@ -21,6 +21,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tower::ServiceBuilder;
@@ -63,7 +64,6 @@ fn routes(state: AppState) -> Router {
             StatusCode::SERVICE_UNAVAILABLE,
             API_TIMEOUT,
         ))
-        .layer(axum::middleware::map_response(no_store))
         .merge(events::routes())
         .merge(backup::routes())
         // Last, so it covers every route.
@@ -75,15 +75,21 @@ fn routes(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Marks a JSON answer as not to be stored: it's live data, and a browser
+/// Marks the API's answers (errors included) as not to be stored, unless they
+/// say otherwise (the event stream does): they're live data, and a browser
 /// that reuses an earlier answer for the same URL (WebKit can, for a request
 /// identical to one just made) would show a job as running after it has
 /// finished.
-async fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
+async fn no_store(request: axum::extract::Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let is_api = path == "/api" || path.starts_with("/api/");
+    let mut response = next.run(request).await;
+    if is_api {
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
+    }
     response
 }
 
@@ -111,6 +117,8 @@ fn with_middleware(routes: Router) -> Router {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(
             ServiceBuilder::new()
+                // Outermost, so it marks every answer, a panic's included.
+                .layer(axum::middleware::from_fn(no_store))
                 .layer(axum::middleware::map_request(request_id::discard_incoming))
                 .layer(SetRequestIdLayer::x_request_id(request_id::ShortId))
                 // Outside the panic handler, so a 500 still carries the id that
@@ -233,17 +241,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_json_answers_are_not_stored() {
-        for uri in ["/api/health", "/api/libraries", "/api/audit-runs/active"] {
-            let response = send(app().await, get(uri)).await;
+    async fn test_api_answers_are_not_stored() {
+        let requests = [
+            (get("/api/health"), StatusCode::OK),
+            (get("/api/audit-runs/active"), StatusCode::OK),
+            (get("/api/nope"), StatusCode::NOT_FOUND),
+            (
+                Request::delete("/api/health").body(Body::empty()).unwrap(),
+                StatusCode::METHOD_NOT_ALLOWED,
+            ),
+        ];
+        for (request, status) in requests {
+            let uri = request.uri().clone();
+            let response = send(app().await, request).await;
 
-            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(response.status(), status, "{uri}");
             assert_eq!(
                 response.headers()[header::CACHE_CONTROL],
                 "no-store",
                 "{uri}"
             );
         }
+
+        // The web app's own files keep their caching.
+        let response = send(app().await, get("/")).await;
+        assert_ne!(
+            response.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("no-store"))
+        );
     }
 
     #[tokio::test]
@@ -258,6 +283,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(response.headers().contains_key("x-request-id"));
         assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(json_body(response).await["code"], "internal");
     }
 
