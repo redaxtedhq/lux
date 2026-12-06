@@ -20,11 +20,14 @@ import Api.Scan as Scan exposing (Scan)
 import Dict exposing (Dict)
 import EventStream
 import Format
+import Freshness
 import Html exposing (Html, div, h2, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, autofocus, class, disabled, id, novalidate, type_)
 import Html.Events exposing (onClick, onSubmit)
 import Iso8601
+import Process
 import Remote exposing (Remote(..))
+import Task
 import Time
 import Ui.Badge as Badge
 import Ui.Button as Button
@@ -51,10 +54,17 @@ type alias Model =
     -- late response can't land in a dialog opened after it.
     , dialogNumber : Int
 
-    -- The scan being followed: the running one, or one that has finished and
-    -- hasn't been dismissed.
+    -- The latest scan the page knows of: the running one, or the last to
+    -- finish. Shown unless it has been dismissed.
     , scan : Maybe Scan
+    , dismissed : Maybe Scan.Id
     , scanRequest : ScanRequest
+
+    -- Counts the times the page has caught up with the server (see
+    -- `catchUp`). Answers about scans asked for before the latest are
+    -- ignored.
+    , epoch : Int
+    , isRetryScheduled : Bool
 
     -- What went wrong with the last request about scans, if anything. Cleared
     -- by the next news of the scan.
@@ -109,11 +119,14 @@ init =
                 , dialog = Nothing
                 , dialogNumber = 0
                 , scan = Nothing
+                , dismissed = Nothing
                 , scanRequest = NoScanRequest
+                , epoch = 0
+                , isRetryScheduled = False
                 , scanProblem = Nothing
                 }
     in
-    ( model, Cmd.batch [ listCmd, Scan.active GotActiveScan ] )
+    ( model, Cmd.batch [ listCmd, Scan.active (GotActiveScan 0) ] )
 
 
 {-| Asks for the list, superseding any request still on its way.
@@ -152,14 +165,16 @@ type Msg
     | GotSaved Int (Result Api.Error Library)
     | RemoveConfirmed
     | GotRemoved Int (Result Api.Error ())
-    | GotActiveScan (Result Api.Error (Maybe Scan))
+      -- Answers about scans carry the epoch they were asked in (see `catchUp`).
+    | GotActiveScan Int (Result Api.Error (Maybe Scan))
     | ScanAllClicked
     | ScanClicked Library
-    | GotStarted (Result Api.Error Scan)
+    | GotStarted Int (Result Api.Error Scan)
     | StreamUpdated EventStream.Message
-    | GotScan Scan.Id (Result Api.Error Scan)
+    | GotScan Int Scan.Id (Result Api.Error Scan)
+    | RetryTicked
     | CancelScanClicked
-    | GotCancelled (Result Api.Error Scan)
+    | GotCancelled Int (Result Api.Error Scan)
     | DismissScanClicked
 
 
@@ -261,16 +276,32 @@ update msg model =
             else
                 ( ifStillOpen number (refuseRemoval error) model, Cmd.none )
 
-        GotActiveScan (Ok (Just scan)) ->
-            followed scan model
+        GotActiveScan epoch result ->
+            if epoch /= model.epoch then
+                -- From before the stream reopened: the catch-up asked again.
+                ( model, Cmd.none )
 
-        GotActiveScan (Ok Nothing) ->
-            ( model, Cmd.none )
+            else
+                case result of
+                    Ok (Just scan) ->
+                        followed scan model
 
-        GotActiveScan (Err error) ->
-            ( { model | scanProblem = Just ("Couldn't check for a running scan: " ++ Api.describeError error) }
-            , Cmd.none
-            )
+                    Ok Nothing ->
+                        case model.scan of
+                            Just scan ->
+                                if Scan.isRunning scan then
+                                    -- It ended unseen: find out how.
+                                    ( model, getScan scan.id model )
+
+                                else
+                                    ( model, Cmd.none )
+
+                            Nothing ->
+                                ( model, Cmd.none )
+
+                    Err error ->
+                        retryLater
+                            { model | scanProblem = Just ("Couldn't check for a running scan: " ++ Api.describeError error) }
 
         ScanAllClicked ->
             startScan Nothing model
@@ -278,12 +309,20 @@ update msg model =
         ScanClicked library ->
             startScan (Just library.id) model
 
-        GotStarted (Ok scan) ->
-            -- Through `followed`, since the event stream may have brought
-            -- newer news of it already (an empty library can finish first).
-            followed scan { model | scanRequest = NoScanRequest }
+        GotStarted epoch (Ok scan) ->
+            let
+                started =
+                    { model | scanRequest = NoScanRequest }
+            in
+            if epoch == model.epoch then
+                -- Through `followed`, since the event stream may have brought
+                -- newer news of it already (an empty library can finish first).
+                followed scan started
 
-        GotStarted (Err error) ->
+            else
+                ( started, Cmd.none )
+
+        GotStarted _ (Err error) ->
             let
                 refused =
                     { model
@@ -294,7 +333,7 @@ update msg model =
             case problemCode error of
                 Just "scan_running" ->
                     -- Started elsewhere: follow that one.
-                    ( refused, Scan.active GotActiveScan )
+                    catchUp refused
 
                 Just "library_not_found" ->
                     fetchList refused
@@ -305,7 +344,7 @@ update msg model =
         StreamUpdated (EventStream.Received event) ->
             case event of
                 Event.ScanStarted id ->
-                    ( model, Scan.get id (GotScan id) )
+                    ( model, getScan id model )
 
                 Event.ScanProgress scan ->
                     followed scan model
@@ -314,12 +353,9 @@ update msg model =
                     fetchList model
 
                 Event.ScanFinished id ->
-                    if isScanning model then
-                        ( model, Scan.get id (GotScan id) )
-
-                    else
-                        -- Not followed, or followed to its end already.
-                        fetchList model
+                    -- Fetched even if it wasn't being followed: an earlier
+                    -- answer about it may still be on its way, saying it runs.
+                    ( model, getScan id model )
 
                 Event.Resync ->
                     catchUp model
@@ -333,29 +369,37 @@ update msg model =
         StreamUpdated EventStream.Lost ->
             ( model, Cmd.none )
 
-        GotScan _ (Ok scan) ->
-            followed scan model
-
-        GotScan id (Err error) ->
-            if problemCode error == Just "scan_not_found" then
-                forget id model
-
-            else if isFollowing id model then
-                -- Cleared by its next progress, or once the stream reopens.
-                ( { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
-                , Cmd.none
-                )
+        GotScan epoch id result ->
+            if epoch /= model.epoch then
+                ( model, Cmd.none )
 
             else
-                -- Late: the scan has finished.
-                ( model, Cmd.none )
+                case result of
+                    Ok scan ->
+                        followed scan model
+
+                    Err error ->
+                        if problemCode error == Just "scan_not_found" then
+                            forget id model
+
+                        else if isFollowing id model then
+                            retryLater
+                                { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
+
+                        else
+                            -- About a scan that has finished, or one this page
+                            -- hasn't shown: what it shows is no worse for it.
+                            ( model, Cmd.none )
+
+        RetryTicked ->
+            catchUp { model | isRetryScheduled = False }
 
         CancelScanClicked ->
             case model.scan of
                 Just scan ->
                     if model.scanRequest == NoScanRequest && Scan.isRunning scan then
                         ( { model | scanRequest = Cancelling, scanProblem = Nothing }
-                        , Scan.cancel scan.id GotCancelled
+                        , Scan.cancel scan.id (GotCancelled model.epoch)
                         )
 
                     else
@@ -364,10 +408,18 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        GotCancelled (Ok scan) ->
-            followed scan { model | scanRequest = NoScanRequest }
+        GotCancelled epoch (Ok scan) ->
+            let
+                done =
+                    { model | scanRequest = NoScanRequest }
+            in
+            if epoch == model.epoch then
+                followed scan done
 
-        GotCancelled (Err error) ->
+            else
+                ( done, Cmd.none )
+
+        GotCancelled _ (Err error) ->
             let
                 done =
                     { model | scanRequest = NoScanRequest }
@@ -375,7 +427,7 @@ update msg model =
             case ( problemCode error, model.scan ) of
                 ( Just "scan_finished", Just scan ) ->
                     -- It finished on its own first.
-                    ( done, Scan.get scan.id (GotScan scan.id) )
+                    ( done, getScan scan.id done )
 
                 ( Just "scan_not_found", Just scan ) ->
                     forget scan.id done
@@ -386,7 +438,9 @@ update msg model =
                     )
 
         DismissScanClicked ->
-            ( { model | scan = Nothing, scanProblem = Nothing }, Cmd.none )
+            -- The scan is kept, hidden, so that late news of it is still
+            -- recognized as late.
+            ( { model | dismissed = Maybe.map .id model.scan, scanProblem = Nothing }, Cmd.none )
 
 
 startScan : Maybe Library.Id -> Model -> ( Model, Cmd Msg )
@@ -396,32 +450,22 @@ startScan libraryId model =
 
     else
         ( { model | scanRequest = Starting, scanProblem = Nothing }
-        , Scan.start libraryId GotStarted
+        , Scan.start libraryId (GotStarted model.epoch)
         )
 
 
+getScan : Scan.Id -> Model -> Cmd Msg
+getScan id model =
+    Scan.get id (GotScan model.epoch id)
+
+
 {-| Takes in news of a scan, from a response or the event stream, unless
-it's older than what's shown: a late answer can't take a finished scan back to
-running, or replace a newer scan with an older one. When the scan has just
+it's older than what the page knows (see `Freshness`). When the scan has just
 finished, the list is fetched again for the libraries' new scan times.
 -}
 followed : Scan -> Model -> ( Model, Cmd Msg )
 followed scan model =
-    let
-        isNewer =
-            case model.scan of
-                Just current ->
-                    if current.id == scan.id then
-                        Scan.isRunning current
-
-                    else
-                        -- One scan runs at a time, so a later one is newer.
-                        Time.posixToMillis scan.startedAt > Time.posixToMillis current.startedAt
-
-                Nothing ->
-                    True
-    in
-    if not isNewer then
+    if not (Freshness.isNewer (Maybe.map asJob model.scan) (asJob scan)) then
         ( model, Cmd.none )
 
     else if Scan.isRunning scan then
@@ -431,30 +475,41 @@ followed scan model =
         fetchList { model | scan = Just scan, scanProblem = Nothing }
 
 
+asJob : Scan -> Freshness.Job Scan.Id
+asJob scan =
+    { id = scan.id, startedAt = scan.startedAt, isRunning = Scan.isRunning scan }
+
+
 {-| Fetches again what may have changed while the event stream was closed:
-the list, and the scan being followed, or the one running now.
+the list, and the scan running now (which tells whether the one followed has
+ended). Answers about scans asked for before this are ignored from now on:
+this asks again, and they may be older than what it learns.
 -}
 catchUp : Model -> ( Model, Cmd Msg )
 catchUp model =
     let
+        epoch =
+            model.epoch + 1
+
         ( fetched, listCmd ) =
-            fetchList model
+            fetchList { model | epoch = epoch }
     in
-    ( fetched
-    , Cmd.batch
-        [ listCmd
-        , case model.scan of
-            Just scan ->
-                if Scan.isRunning scan then
-                    Scan.get scan.id (GotScan scan.id)
+    ( fetched, Cmd.batch [ listCmd, Scan.active (GotActiveScan epoch) ] )
 
-                else
-                    Scan.active GotActiveScan
 
-            Nothing ->
-                Scan.active GotActiveScan
-        ]
-    )
+{-| Catches up again in a few seconds, after a request about the scan failed.
+Without it, a scan whose end was heard but couldn't be fetched would show as
+running until the stream reopened.
+-}
+retryLater : Model -> ( Model, Cmd Msg )
+retryLater model =
+    if model.isRetryScheduled then
+        ( model, Cmd.none )
+
+    else
+        ( { model | isRetryScheduled = True }
+        , Process.sleep 5000 |> Task.perform (\_ -> RetryTicked)
+        )
 
 
 {-| Stops following scan `id`, which is gone: its library was removed,
@@ -463,11 +518,7 @@ taking it along. The list changed too, and another scan may be running.
 forget : Scan.Id -> Model -> ( Model, Cmd Msg )
 forget id model =
     if Maybe.map .id model.scan == Just id then
-        let
-            ( forgotten, listCmd ) =
-                fetchList { model | scan = Nothing, scanProblem = Nothing }
-        in
-        ( forgotten, Cmd.batch [ listCmd, Scan.active GotActiveScan ] )
+        catchUp { model | scan = Nothing, scanProblem = Nothing }
 
     else
         ( model, Cmd.none )
@@ -643,7 +694,7 @@ view zone model =
 
             Nothing ->
                 text ""
-        , case model.scan of
+        , case shownScan model of
             Just scan ->
                 div [ class "mt-8" ]
                     [ Ui.Scan.panel
@@ -745,6 +796,22 @@ viewLibrary zone model library =
                 "Remove"
             ]
         ]
+
+
+{-| The scan to show, unless it has been dismissed.
+-}
+shownScan : Model -> Maybe Scan
+shownScan model =
+    case model.scan of
+        Just scan ->
+            if model.dismissed == Just scan.id then
+                Nothing
+
+            else
+                Just scan
+
+        Nothing ->
+            Nothing
 
 
 {-| Its part of the scan being followed is running.

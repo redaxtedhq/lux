@@ -2,7 +2,8 @@ module Page.Audit exposing (Model, Msg, goTo, init, subscriptions, update, view)
 
 {-| One audit: what it checks, and the files that break it, a page at a time.
 The page number is in the URL, so the browser's Back goes to the previous
-page of findings. When a run of the audits completes, the page fetches both
+page of findings. When a run of the audits completes, or a scan finishes (it
+may remove files, which takes their findings with them), the page fetches both
 again.
 -}
 
@@ -32,37 +33,24 @@ type alias Model =
     , audit : Remote Audit
     , findings : Remote (Api.Page Finding)
 
-    -- Which of `Main`'s visits to a page this is, and which of its requests
-    -- is the latest. Responses carry both, and only the latest request's are
-    -- taken: one can arrive after the user has moved to another page of
-    -- findings, or left and come back, or after a newer one.
-    , visit : Int
-    , request : Int
+    -- Count the requests for each. A response is taken only if it answers
+    -- the latest, so an older one can't undo a newer one. (`Main` drops
+    -- responses for an earlier visit to the page.)
+    , auditRequest : Int
+    , findingsRequest : Int
     }
 
 
-{-| A request for the audit, and one for a page of its findings.
--}
-type alias Request =
-    { visit : Int, number : Int }
-
-
-init : Int -> { slug : String, page : Int } -> ( Model, Cmd Msg )
-init visit { slug, page } =
-    fetch { slug = slug, page = page, audit = Loading, findings = Loading, visit = visit, request = 0 }
+init : { slug : String, page : Int } -> ( Model, Cmd Msg )
+init { slug, page } =
+    fetch { slug = slug, page = page, audit = Loading, findings = Loading, auditRequest = 0, findingsRequest = 0 }
 
 
 {-| Shows another page of the same audit's findings.
 -}
 goTo : Int -> Model -> ( Model, Cmd Msg )
 goTo page model =
-    let
-        request =
-            next model
-    in
-    ( { model | page = page, findings = Loading, request = request.number }
-    , Audit.findings model.slug page (GotFindings request)
-    )
+    fetchFindings { model | page = page, findings = Loading }
 
 
 {-| Asks for the audit and the page of findings, superseding any request
@@ -71,20 +59,24 @@ still on its way. What's shown stays until the answers arrive.
 fetch : Model -> ( Model, Cmd Msg )
 fetch model =
     let
-        request =
-            next model
+        number =
+            model.auditRequest + 1
+
+        ( fetching, findingsCmd ) =
+            fetchFindings { model | auditRequest = number }
     in
-    ( { model | request = request.number }
-    , Cmd.batch
-        [ Audit.get model.slug (GotAudit request)
-        , Audit.findings model.slug model.page (GotFindings request)
-        ]
+    ( fetching, Cmd.batch [ Audit.get model.slug (GotAudit number), findingsCmd ] )
+
+
+fetchFindings : Model -> ( Model, Cmd Msg )
+fetchFindings model =
+    let
+        number =
+            model.findingsRequest + 1
+    in
+    ( { model | findingsRequest = number }
+    , Audit.findings model.slug model.page (GotFindings number)
     )
-
-
-next : Model -> Request
-next model =
-    { visit = model.visit, number = model.request + 1 }
 
 
 {-| The event stream, which says when what the page shows has changed.
@@ -99,8 +91,8 @@ subscriptions =
 
 
 type Msg
-    = GotAudit Request (Result Api.Error Audit)
-    | GotFindings Request (Result Api.Error (Api.Page Finding))
+    = GotAudit Int (Result Api.Error Audit)
+    | GotFindings Int (Result Api.Error (Api.Page Finding))
     | ReloadClicked
     | StreamUpdated EventStream.Message
 
@@ -108,15 +100,15 @@ type Msg
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        GotAudit request result ->
-            if isLatest request model then
+        GotAudit number result ->
+            if number == model.auditRequest then
                 ( { model | audit = Remote.fromResult result }, Cmd.none )
 
             else
                 ( model, Cmd.none )
 
-        GotFindings request result ->
-            if isLatest request model then
+        GotFindings number result ->
+            if number == model.findingsRequest then
                 ( { model | findings = Remote.fromResult result }, Cmd.none )
 
             else
@@ -128,6 +120,9 @@ update msg model =
         StreamUpdated (EventStream.Received (Event.AuditRunFinished _ Audit.Completed)) ->
             fetch model
 
+        StreamUpdated (EventStream.Received (Event.ScanFinished _)) ->
+            fetch model
+
         StreamUpdated (EventStream.Received Event.Resync) ->
             fetch model
 
@@ -137,11 +132,6 @@ update msg model =
 
         StreamUpdated _ ->
             ( model, Cmd.none )
-
-
-isLatest : Request -> Model -> Bool
-isLatest request model =
-    request.visit == model.visit && request.number == model.request
 
 
 

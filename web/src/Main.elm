@@ -43,8 +43,9 @@ type alias Model =
     -- before anything has loaded.
     , zone : Time.Zone
 
-    -- Counts the pages entered, so a page can tell its own responses from
-    -- those of an earlier visit to the same address.
+    -- Counts the pages entered. A page's messages carry the visit they
+    -- belong to, and those of an earlier visit are dropped: a response that
+    -- arrives after the user left and came back is for a page that's gone.
     , visits : Int
 
     -- Whether the server's event stream is open. Pages listen to it
@@ -97,13 +98,13 @@ initPage : Int -> Maybe Route -> ( Page, Cmd Msg )
 initPage visit route =
     case route of
         Just Route.Libraries ->
-            Page.Libraries.init |> wrap Libraries LibrariesMsg
+            Page.Libraries.init |> wrap Libraries (LibrariesMsg visit)
 
         Just Route.Audits ->
-            Page.Audits.init |> wrap Audits AuditsMsg
+            Page.Audits.init |> wrap Audits (AuditsMsg visit)
 
         Just (Route.Audit audit) ->
-            Page.Audit.init visit audit |> wrap Audit AuditMsg
+            Page.Audit.init audit |> wrap Audit (AuditMsg visit)
 
         _ ->
             ( Static, Cmd.none )
@@ -124,9 +125,10 @@ type Msg
     | GotBuild (Result Api.Error Api.Build)
     | GotZone Time.Zone
     | StreamUpdated EventStream.Message
-    | LibrariesMsg Page.Libraries.Msg
-    | AuditsMsg Page.Audits.Msg
-    | AuditMsg Page.Audit.Msg
+      -- With the visit they belong to.
+    | LibrariesMsg Int Page.Libraries.Msg
+    | AuditsMsg Int Page.Audits.Msg
+    | AuditMsg Int Page.Audit.Msg
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -148,7 +150,7 @@ update msg model =
                     if before.slug == after.slug then
                         -- Another page of the same findings.
                         Page.Audit.goTo after.page page
-                            |> wrap Audit AuditMsg
+                            |> wrap Audit (AuditMsg model.visits)
                             |> Tuple.mapFirst (\audit -> { model | route = route, page = audit })
 
                     else
@@ -179,30 +181,44 @@ update msg model =
         ( StreamUpdated (EventStream.Received _), _ ) ->
             ( model, Cmd.none )
 
-        ( LibrariesMsg pageMsg, Libraries pageModel ) ->
-            Page.Libraries.update pageMsg pageModel
-                |> wrap Libraries LibrariesMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( LibrariesMsg visit pageMsg, Libraries pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Libraries.update pageMsg pageModel
+                    |> wrap Libraries (LibrariesMsg visit)
+                )
 
-        ( AuditsMsg pageMsg, Audits pageModel ) ->
-            Page.Audits.update pageMsg pageModel
-                |> wrap Audits AuditsMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( AuditsMsg visit pageMsg, Audits pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Audits.update pageMsg pageModel
+                    |> wrap Audits (AuditsMsg visit)
+                )
 
-        ( AuditMsg pageMsg, Audit pageModel ) ->
-            Page.Audit.update pageMsg pageModel
-                |> wrap Audit AuditMsg
-                |> Tuple.mapFirst (\page -> { model | page = page })
+        ( AuditMsg visit pageMsg, Audit pageModel ) ->
+            ifCurrent visit model <|
+                (Page.Audit.update pageMsg pageModel
+                    |> wrap Audit (AuditMsg visit)
+                )
 
-        ( LibrariesMsg _, _ ) ->
+        ( LibrariesMsg _ _, _ ) ->
             -- A response for a page that has since been left.
             ( model, Cmd.none )
 
-        ( AuditsMsg _, _ ) ->
+        ( AuditsMsg _ _, _ ) ->
             ( model, Cmd.none )
 
-        ( AuditMsg _, _ ) ->
+        ( AuditMsg _ _, _ ) ->
             ( model, Cmd.none )
+
+
+{-| Applies a page's update, if its message is for the current visit.
+-}
+ifCurrent : Int -> Model -> ( Page, Cmd Msg ) -> ( Model, Cmd Msg )
+ifCurrent visit model ( page, cmd ) =
+    if visit == model.visits then
+        ( { model | page = page }, cmd )
+
+    else
+        ( model, Cmd.none )
 
 
 enter : Maybe Route -> Model -> ( Model, Cmd Msg )
@@ -223,13 +239,13 @@ subscriptions model =
         [ EventStream.listen StreamUpdated
         , case model.page of
             Libraries _ ->
-                Sub.map LibrariesMsg Page.Libraries.subscriptions
+                Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions
 
             Audits _ ->
-                Sub.map AuditsMsg Page.Audits.subscriptions
+                Sub.map (AuditsMsg model.visits) Page.Audits.subscriptions
 
             Audit _ ->
-                Sub.map AuditMsg Page.Audit.subscriptions
+                Sub.map (AuditMsg model.visits) Page.Audit.subscriptions
 
             Static ->
                 Sub.none
@@ -262,17 +278,17 @@ viewPage : Model -> ( String, List (Html Msg) )
 viewPage model =
     case ( model.route, model.page ) of
         ( Just Route.Libraries, Libraries page ) ->
-            ( "Libraries", [ Page.Libraries.view model.zone page |> Html.map LibrariesMsg ] )
+            ( "Libraries", [ Page.Libraries.view model.zone page |> Html.map (LibrariesMsg model.visits) ] )
 
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
         ( Just Route.Audits, Audits page ) ->
-            ( "Audits", [ Page.Audits.view model.zone page |> Html.map AuditsMsg ] )
+            ( "Audits", [ Page.Audits.view model.zone page |> Html.map (AuditsMsg model.visits) ] )
 
         ( Just (Route.Audit _), Audit page ) ->
             Page.Audit.view page
-                |> Tuple.mapSecond (\content -> [ Html.map AuditMsg content ])
+                |> Tuple.mapSecond (\content -> [ Html.map (AuditMsg model.visits) content ])
 
         ( Just Route.History, _ ) ->
             placeholder "History"
