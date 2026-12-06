@@ -173,6 +173,15 @@ impl From<SaveError> for ApiError {
     }
 }
 
+impl From<crate::preferences::SaveError> for ApiError {
+    fn from(error: crate::preferences::SaveError) -> Self {
+        match error {
+            crate::preferences::SaveError::Invalid(fields) => Self::ValidationFailed(fields),
+            crate::preferences::SaveError::Database(error) => error.into(),
+        }
+    }
+}
+
 impl From<JsonRejection> for ApiError {
     fn from(rejection: JsonRejection) -> Self {
         Self::InvalidRequest {

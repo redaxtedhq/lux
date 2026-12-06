@@ -154,6 +154,7 @@ mod tests {
                 "library_scans",
                 "media_files",
                 "media_files_search",
+                "preferences",
                 "probes",
                 "scans",
                 "subtitle_streams",

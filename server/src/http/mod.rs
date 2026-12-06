@@ -7,6 +7,7 @@ pub mod events;
 pub mod extract;
 mod health;
 mod libraries;
+mod preferences;
 mod request_id;
 mod scans;
 
@@ -48,6 +49,7 @@ fn routes(state: AppState) -> Router {
         .merge(libraries::routes())
         .merge(scans::routes())
         .merge(audits::routes())
+        .merge(preferences::routes())
         // Applies to the routes above, the JSON endpoints. Streams, which
         // run for as long as the client listens, are added after it.
         .layer(TimeoutLayer::with_status_code(

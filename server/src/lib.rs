@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod libraries;
 pub mod media;
 pub mod pagination;
+pub mod preferences;
 pub mod probe;
 pub mod scans;
 pub mod server;
