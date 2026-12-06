@@ -1,0 +1,29 @@
+# ${VAR} is interpolated at upload time; keep shell logic in scripts/.
+
+agents:
+  queue: "linux-small"
+
+steps:
+  - label: ":rust: Server"
+    command: .buildkite/scripts/server.sh
+    image: "${CI_SERVER_IMAGE}"
+    cache:
+      name: cargo
+      paths: [".ci-cache/cargo"]
+      size: 20g
+    retry:
+      automatic:
+        - exit_status: -1 # agent lost
+          limit: 2
+
+  - label: ":elm: Web"
+    command: .buildkite/scripts/web.sh
+    image: "${CI_WEB_IMAGE}"
+    cache:
+      name: web
+      paths: [".ci-cache/pnpm", ".ci-cache/elm"]
+      size: 20g
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 2
