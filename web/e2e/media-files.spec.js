@@ -37,8 +37,13 @@ test("the list's search and filters live in the URL, and Back undoes them", asyn
   await expect(page.getByRole("combobox", { name: "Library" })).toHaveValue("");
   await expect(names(page)).toHaveCount(5);
 
-  // Typing replaces the URL as it goes, rather than adding an entry per letter.
-  await page.getByRole("searchbox", { name: "Search" }).fill("blade runner");
+  // A search adds an entry; refining it replaces that entry rather than adding
+  // one per pause in the typing.
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await search.fill("blade");
+  await expect(page).toHaveURL(/[?&]q=blade$/);
+  await expect(names(page)).toHaveText(["Blade Runner 2049 (2017)"]);
+  await search.fill("blade runner");
   await expect(page).toHaveURL(/[?&]q=blade(\+|%20)runner/);
   await expect(names(page)).toHaveText(["Blade Runner 2049 (2017)"]);
 

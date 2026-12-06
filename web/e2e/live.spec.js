@@ -26,14 +26,31 @@ test("History follows a running scan", async ({ page, lux }) => {
 
 test("the Dashboard counts files as a scan finishes", async ({ page, lux }) => {
   await lux.addLibrary("Movies", files);
+  // The page fetches at the start and again once its event stream opens. Both
+  // are over before the scan can finish, so new counts can only come from the
+  // scan's news.
+  const isDashboard = (request) => new URL(request.url()).pathname === "/api/dashboard";
+  let fetching = 0;
+  page.on("request", (request) => isDashboard(request) && (fetching += 1));
+  page.on("requestfinished", (request) => isDashboard(request) && (fetching -= 1));
+  page.on("requestfailed", (request) => isDashboard(request) && (fetching -= 1));
+  const streaming = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/events",
+  );
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+  await streaming;
+  const total = page
+    .getByRole("definition")
+    .filter({ has: page.getByRole("link") })
+    .first();
+  await expect(total).toHaveText("0");
 
-  await lux.api("POST", "/api/scans", { libraryId: null });
+  const scan = await lux.api("POST", "/api/scans", { libraryId: null });
+  await lux.until(`/api/scans/${scan.id}`, (current) => current.libraries[0].files.probed === 1);
+  await expect.poll(() => fetching).toBe(0);
   lux.openGate();
 
-  const total = page.getByRole("definition").filter({ has: page.getByRole("link", { name: "2" }) });
-  await expect(total.first()).toBeVisible();
+  await expect(total).toHaveText("2");
   await expect(page.getByRole("link", { name: "Dune (2021)" })).toBeVisible();
 });
 

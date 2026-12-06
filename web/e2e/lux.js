@@ -32,11 +32,16 @@ export const test = base.extend({
     try {
       await use(lux);
     } finally {
-      const code = await lux.stop();
-      await testInfo.attach("server log", { body: lux.log(), contentType: "text/plain" });
-      await testInfo.attach("ffprobe calls", { body: lux.probes(), contentType: "text/plain" });
-      lux.remove();
-      // SIGTERM is how `docker stop` asks; the server should stop cleanly.
+      let code;
+      try {
+        code = await lux.stop();
+        await testInfo.attach("server log", { body: lux.log(), contentType: "text/plain" });
+        await testInfo.attach("ffprobe calls", { body: lux.probes(), contentType: "text/plain" });
+      } finally {
+        lux.remove();
+      }
+      // SIGTERM is how `docker stop` asks; the server should stop cleanly, and
+      // within the ten seconds `docker stop` gives it.
       expect(code, "the server's exit code after SIGTERM").toBe(0);
     }
   },
@@ -97,7 +102,11 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
         new Error(`the Lūx server (${binary}) ${why}. Its output:\n${output.join("")}`);
       const read = (chunk) => {
         output.push(chunk.toString());
-        const match = started ? null : output.join("").match(/listening on (http:\/\/[\d.:]+)/);
+        // Only once the whole address is in: output arrives in chunks, and a
+        // chunk can end partway through the port.
+        const match = started
+          ? null
+          : output.join("").match(/listening on (http:\/\/[\d.]+:\d+)\s/);
         if (match) {
           started = true;
           clearTimeout(timer);
@@ -121,7 +130,10 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
       url = await listening;
     } catch (error) {
       // Leaves nothing behind: not a server that's slow to start, nor its files.
-      child.kill("SIGKILL");
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+        await exited;
+      }
       rmSync(dir, { recursive: true, force: true });
       throw error;
     }
@@ -202,9 +214,17 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
     return text ? JSON.parse(text) : null;
   }
 
-  /** Stops the server the way `docker stop` does, and returns its exit code. */
+  /**
+   * Stops the server the way `docker stop` does: SIGTERM, then SIGKILL after
+   * ten seconds. Returns its exit code, or "SIGKILL" if it had to be killed.
+   */
   async stop() {
-    if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGTERM");
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return this.exited;
+    this.child.kill("SIGTERM");
+    let timer;
+    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(true), 10_000)));
+    if (await Promise.race([this.exited.then(() => false), late])) this.child.kill("SIGKILL");
+    clearTimeout(timer);
     return this.exited;
   }
 
