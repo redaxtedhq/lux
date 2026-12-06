@@ -67,6 +67,13 @@ pub enum ApiError {
     #[error("no audit run has this id")]
     AuditRunNotFound,
 
+    #[error("no media file has this id")]
+    MediaFileNotFound,
+
+    /// The file's last probe failed, so there's no report to show.
+    #[error("the file couldn't be probed, so there's no report")]
+    ProbeNotFound,
+
     /// Making a backup while one is being made.
     #[error("a backup is being made; wait for it to finish")]
     BackupRunning,
@@ -96,7 +103,9 @@ impl ApiError {
             | Self::LibraryNotFound
             | Self::ScanNotFound
             | Self::AuditNotFound
-            | Self::AuditRunNotFound => StatusCode::NOT_FOUND,
+            | Self::AuditRunNotFound
+            | Self::MediaFileNotFound
+            | Self::ProbeNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
             Self::LibraryScanning
             | Self::LibraryDisabled
@@ -127,6 +136,8 @@ impl ApiError {
             Self::AuditRunning => "audit_running",
             Self::AuditNotFound => "audit_not_found",
             Self::AuditRunNotFound => "audit_run_not_found",
+            Self::MediaFileNotFound => "media_file_not_found",
+            Self::ProbeNotFound => "probe_not_found",
             Self::BackupRunning => "backup_running",
             Self::ShuttingDown => "shutting_down",
             Self::ValidationFailed(_) => "validation_failed",
@@ -175,6 +186,16 @@ impl From<SaveError> for ApiError {
             SaveError::Invalid(fields) => Self::ValidationFailed(fields),
             SaveError::Scanning => Self::LibraryScanning,
             SaveError::Database(error) => error.into(),
+        }
+    }
+}
+
+/// A page the web app never asks for.
+impl From<crate::pagination::PageRequestError> for ApiError {
+    fn from(error: crate::pagination::PageRequestError) -> Self {
+        Self::InvalidRequest {
+            status: StatusCode::BAD_REQUEST,
+            message: error.to_string(),
         }
     }
 }

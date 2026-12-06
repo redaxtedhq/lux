@@ -310,6 +310,67 @@ impl ChannelLayout {
     }
 }
 
+/// Reading back what `as_str` stored.
+impl Container {
+    pub fn from_stored(text: &str) -> Self {
+        match text {
+            "mkv" => Self::Mkv,
+            "mp4" => Self::Mp4,
+            name => Self::Other(name.to_owned()),
+        }
+    }
+}
+
+impl AudioFormat {
+    pub fn from_stored(text: &str) -> Self {
+        match text {
+            "aac" => Self::Aac,
+            "ac3" => Self::Ac3,
+            "eac3" => Self::Eac3,
+            "true_hd" => Self::TrueHd,
+            "dts" => Self::Dts,
+            "dts_hd_hra" => Self::DtsHdHra,
+            "dts_hd_ma" => Self::DtsHdMa,
+            "flac" => Self::Flac,
+            "pcm" => Self::Pcm,
+            codec => Self::Other(codec.to_owned()),
+        }
+    }
+}
+
+impl HdrFormat {
+    pub const ALL: [Self; 4] = [Self::DolbyVision, Self::Hdr10, Self::Hlg, Self::Sdr];
+
+    pub fn from_stored(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|format| format.as_str() == text)
+    }
+}
+
+impl ImmersiveAudio {
+    pub fn from_stored(text: &str) -> Option<Self> {
+        [Self::DolbyAtmos, Self::DtsX]
+            .into_iter()
+            .find(|immersive| immersive.as_str() == text)
+    }
+}
+
+impl ChannelLayout {
+    /// `channels` is the count stored beside an `"other"` layout.
+    pub fn from_stored(text: &str, channels: Option<u8>) -> Option<Self> {
+        Some(match text {
+            "mono" => Self::Mono,
+            "stereo" => Self::Stereo,
+            "surround_30" => Self::Surround30,
+            "surround_51" => Self::Surround51,
+            "surround_71" => Self::Surround71,
+            "surround_91" => Self::Surround91,
+            "other" => channels.map_or(Self::Unknown, Self::Channels),
+            "unknown" => Self::Unknown,
+            _ => return None,
+        })
+    }
+}
+
 /// Enums go on the wire (and into the database) as their `as_str`, so there's
 /// one spelling of each value.
 macro_rules! serialize_as_str {
@@ -536,5 +597,61 @@ mod tests {
             to_value(AudioFormat::Other("opus".into())).unwrap(),
             json!("opus")
         );
+    }
+
+    #[test]
+    fn test_stored_values_read_back() {
+        let formats = [
+            AudioFormat::Aac,
+            AudioFormat::Ac3,
+            AudioFormat::Eac3,
+            AudioFormat::TrueHd,
+            AudioFormat::Dts,
+            AudioFormat::DtsHdHra,
+            AudioFormat::DtsHdMa,
+            AudioFormat::Flac,
+            AudioFormat::Pcm,
+            AudioFormat::Other("opus".into()),
+        ];
+        for format in formats {
+            assert_eq!(AudioFormat::from_stored(format.as_str()), format);
+        }
+        for container in [
+            Container::Mkv,
+            Container::Mp4,
+            Container::Other("avi".into()),
+        ] {
+            assert_eq!(Container::from_stored(container.as_str()), container);
+        }
+        for format in HdrFormat::ALL {
+            assert_eq!(HdrFormat::from_stored(format.as_str()), Some(format));
+        }
+        for immersive in [ImmersiveAudio::DolbyAtmos, ImmersiveAudio::DtsX] {
+            assert_eq!(
+                ImmersiveAudio::from_stored(immersive.as_str()),
+                Some(immersive)
+            );
+        }
+        let layouts = [
+            ChannelLayout::Mono,
+            ChannelLayout::Stereo,
+            ChannelLayout::Surround30,
+            ChannelLayout::Surround51,
+            ChannelLayout::Surround71,
+            ChannelLayout::Surround91,
+            ChannelLayout::Channels(6),
+            ChannelLayout::Unknown,
+        ];
+        for layout in layouts {
+            assert_eq!(
+                ChannelLayout::from_stored(layout.as_str(), Some(6)),
+                Some(layout)
+            );
+        }
+        assert_eq!(
+            ChannelLayout::from_stored("other", None),
+            Some(ChannelLayout::Unknown)
+        );
+        assert_eq!(HdrFormat::from_stored("hdr10+"), None);
     }
 }

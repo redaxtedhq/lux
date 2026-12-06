@@ -79,6 +79,24 @@ async fn sweep_in_tx(
     Ok(sweep)
 }
 
+/// The first `limit` files [`list`] finds for `text`.
+async fn search(
+    pool: &SqlitePool,
+    text: &str,
+    limit: u32,
+) -> Result<Vec<MediaFileSummary>, sqlx::Error> {
+    let filter = Filter {
+        text: Some(text.to_owned()),
+        ..Filter::default()
+    };
+    let page = crate::pagination::PageRequest {
+        page: 1,
+        page_size: limit,
+    };
+
+    Ok(list(pool, &filter, page).await?.results)
+}
+
 async fn count(pool: &SqlitePool, table: &str, id: MediaFileId) -> i64 {
     let sql = match table {
         "probes" => "SELECT COUNT(*) FROM probes WHERE media_file_id = ?",
@@ -618,7 +636,8 @@ async fn test_search() {
             .unwrap();
     }
 
-    let paths = |hits: Vec<SearchHit>| hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>();
+    let paths =
+        |hits: Vec<MediaFileSummary>| hits.into_iter().map(|hit| hit.path).collect::<Vec<_>>();
 
     // A match in the file name ranks above one only in the directory.
     assert_eq!(
@@ -651,4 +670,325 @@ async fn test_search() {
     let hit = &search(&pool, "heat", 10).await.unwrap()[0];
     assert_eq!(hit.name, "Heat.mkv");
     assert_eq!(hit.library_id, movies);
+}
+
+fn page(page: u32, page_size: u32) -> crate::pagination::PageRequest {
+    crate::pagination::PageRequest { page, page_size }
+}
+
+async fn names(
+    pool: &SqlitePool,
+    filter: &Filter,
+    request: crate::pagination::PageRequest,
+) -> (Vec<String>, u64) {
+    let listed = list(pool, filter, request).await.unwrap();
+    (
+        listed.results.into_iter().map(|file| file.name).collect(),
+        listed.total,
+    )
+}
+
+#[tokio::test]
+async fn test_files_are_listed_by_name_and_filtered() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let shows = library(&pool, "Shows").await;
+    let output = fixture("h264_aac_mp4");
+    for path in ["/media/movies/b.mkv", "/media/movies/A.mkv"] {
+        save_probed(&pool, &found(movies, path, 1), &probed(&output, 1_000))
+            .await
+            .unwrap();
+    }
+    save_failed(
+        &pool,
+        &found(movies, "/media/movies/c.mkv", 1),
+        "boom",
+        Timestamp::from_millis(1_000),
+    )
+    .await
+    .unwrap();
+    save_probed(
+        &pool,
+        &found(shows, "/media/shows/d.mkv", 1),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+
+    let all = Filter::default();
+    assert_eq!(
+        names(&pool, &all, page(1, 50)).await,
+        (
+            vec![
+                "A.mkv".into(),
+                "b.mkv".into(),
+                "c.mkv".into(),
+                "d.mkv".into()
+            ],
+            4
+        )
+    );
+    assert_eq!(
+        names(&pool, &all, page(2, 3)).await,
+        (vec!["d.mkv".into()], 4)
+    );
+    assert_eq!(names(&pool, &all, page(3, 3)).await, (vec![], 4));
+
+    let in_shows = Filter {
+        library_id: Some(shows),
+        ..Filter::default()
+    };
+    assert_eq!(
+        names(&pool, &in_shows, page(1, 50)).await,
+        (vec!["d.mkv".into()], 1)
+    );
+
+    let failed = Filter {
+        probe_failed: Some(true),
+        ..Filter::default()
+    };
+    assert_eq!(
+        names(&pool, &failed, page(1, 50)).await,
+        (vec!["c.mkv".into()], 1)
+    );
+    let probed_ok = Filter {
+        probe_failed: Some(false),
+        library_id: Some(movies),
+        ..Filter::default()
+    };
+    assert_eq!(
+        names(&pool, &probed_ok, page(1, 50)).await,
+        (vec!["A.mkv".into(), "b.mkv".into()], 2)
+    );
+
+    // A search is filtered and paged the same way.
+    let searched = Filter {
+        text: Some("mkv".into()),
+        library_id: Some(movies),
+        probe_failed: Some(false),
+    };
+    let (found_names, total) = names(&pool, &searched, page(1, 1)).await;
+    assert_eq!((found_names.len(), total), (1, 2));
+
+    // Blank text is no search; text without words finds nothing.
+    let blank = Filter {
+        text: Some("  ".into()),
+        ..Filter::default()
+    };
+    assert_eq!(names(&pool, &blank, page(1, 50)).await.1, 4);
+    let wordless = Filter {
+        text: Some("-".into()),
+        ..Filter::default()
+    };
+    assert_eq!(names(&pool, &wordless, page(1, 50)).await, (vec![], 0));
+}
+
+#[tokio::test]
+async fn test_a_summary_shows_the_main_tracks_with_labels() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_ac3_5_1_eng");
+    save_probed(
+        &pool,
+        &found(movies, "/media/movies/Heat (1995).mkv", 7),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+    save_failed(
+        &pool,
+        &found(movies, "/media/movies/Broken.mkv", 3),
+        "boom",
+        Timestamp::from_millis(2_000),
+    )
+    .await
+    .unwrap();
+
+    let listed = list(&pool, &Filter::default(), page(1, 50))
+        .await
+        .unwrap()
+        .results;
+    let (broken, heat) = (&listed[0], &listed[1]);
+
+    assert_eq!(heat.display_name, "Heat (1995)");
+    assert_eq!(heat.library_name, "Movies");
+    assert_eq!(heat.size_bytes, 7);
+    assert_eq!(heat.probed_at, Timestamp::from_millis(1_000));
+    assert!(heat.duration_ms.is_some());
+    assert_eq!(heat.probe_error, None);
+    let video = heat.video.as_ref().unwrap();
+    assert_eq!(
+        (video.codec.as_str(), video.codec_label.as_str()),
+        ("h264", "H.264")
+    );
+    assert_eq!(
+        (video.resolution, video.resolution_label.as_str()),
+        (Resolution::FullHd, "1080p")
+    );
+    assert_eq!(
+        (video.hdr_format.as_str(), video.hdr_label.as_str()),
+        ("sdr", "SDR")
+    );
+    // The default track, though the file has three more.
+    let audio = heat.audio.as_ref().unwrap();
+    assert_eq!(
+        (audio.format.as_str(), audio.format_label.as_str()),
+        ("ac3", "AC-3")
+    );
+    assert_eq!(
+        (audio.layout.as_str(), audio.layout_label.as_str()),
+        ("surround_51", "5.1")
+    );
+    assert_eq!(audio.language.as_deref(), Some("eng"));
+    assert_eq!(audio.immersive, None);
+
+    assert_eq!(broken.probe_error.as_deref(), Some("boom"));
+    assert_eq!(
+        (&broken.video, &broken.audio, broken.duration_ms),
+        (&None, &None, None)
+    );
+}
+
+#[tokio::test]
+async fn test_dolby_vision_and_atmos_labels() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h265_dv_hdr10_plus_truehd_7_1_eng");
+    let id = save_probed(
+        &pool,
+        &found(movies, "/media/movies/dv.mkv", 1),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+
+    let file = find(&pool, id).await.unwrap().unwrap();
+
+    let video = file.summary.video.as_ref().unwrap();
+    assert_eq!(
+        (video.codec_label.as_str(), video.resolution_label.as_str()),
+        ("HEVC", "2160p")
+    );
+    assert_eq!(
+        (video.hdr_format.as_str(), video.hdr_label.as_str()),
+        ("dolby_vision", "Dolby Vision")
+    );
+    assert!(file.probe.as_ref().unwrap().video[0].dolby_vision.is_some());
+    assert_eq!(file.summary.audio.as_ref().unwrap().format_label, "TrueHD");
+    let atmos = &file.probe.as_ref().unwrap().audio[1];
+    assert_eq!(
+        (
+            atmos.format_label.as_str(),
+            atmos.immersive_label.as_deref()
+        ),
+        ("E-AC-3", Some("Dolby Atmos"))
+    );
+}
+
+#[tokio::test]
+async fn test_one_file_with_its_probe_and_findings() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_ac3_5_1_eng");
+    let id = save_probed(
+        &pool,
+        &found(movies, "/media/movies/Heat.mkv", 7),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+    let failed = save_failed(
+        &pool,
+        &found(movies, "/media/movies/Broken.mkv", 3),
+        "boom",
+        Timestamp::from_millis(2_000),
+    )
+    .await
+    .unwrap();
+    // In the reverse of the order the audits are listed.
+    for audit in ["multiple-video-streams", "dv-profile-5"] {
+        sqlx::query("INSERT INTO audit_findings (audit, media_file_id) VALUES (?, ?)")
+            .bind(audit)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let file = find(&pool, id).await.unwrap().unwrap();
+
+    assert_eq!(file.summary.name, "Heat.mkv");
+    assert_eq!(file.modified_at, Timestamp::from_millis(500));
+    assert_eq!(
+        (file.created_at, file.updated_at),
+        (Timestamp::from_millis(1_000), Timestamp::from_millis(1_000))
+    );
+    let probe = file.probe.as_ref().unwrap();
+    assert_eq!(
+        (
+            probe.ffprobe_version.as_str(),
+            probe.parser_version,
+            probe.took_ms
+        ),
+        ("9.0.2", PARSER_VERSION, 42)
+    );
+    assert_eq!(
+        (probe.container.as_str(), probe.container_label.as_str()),
+        ("mkv", "MKV")
+    );
+    assert_eq!(
+        (probe.video.len(), probe.audio.len(), probe.subtitles.len()),
+        (1, 4, 1)
+    );
+    assert_eq!(
+        probe
+            .audio
+            .iter()
+            .map(|track| track.index)
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    assert!(probe.audio[0].disposition.default);
+    assert_eq!(probe.audio[0].channel_layout.as_deref(), Some("5.1(side)"));
+    assert_eq!(probe.subtitles[0].codec_label, "SRT");
+    let slugs: Vec<&str> = file.findings.iter().map(|finding| finding.slug).collect();
+    assert_eq!(slugs, ["dv-profile-5", "multiple-video-streams"]);
+
+    let failed = find(&pool, failed).await.unwrap().unwrap();
+    assert_eq!(failed.probe, None);
+    assert!(failed.findings.is_empty());
+
+    assert_eq!(find(&pool, MediaFileId::generate()).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn test_the_ffprobe_report_is_kept_as_ffprobe_wrote_it() {
+    let pool = db::open_in_memory().await.unwrap();
+    let movies = library(&pool, "Movies").await;
+    let output = fixture("h264_aac_mp4");
+    let id = save_probed(
+        &pool,
+        &found(movies, "/media/movies/a.mkv", 1),
+        &probed(&output, 1_000),
+    )
+    .await
+    .unwrap();
+    let failed = save_failed(
+        &pool,
+        &found(movies, "/media/movies/b.mkv", 1),
+        "boom",
+        Timestamp::from_millis(1_000),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        report(&pool, id).await.unwrap(),
+        Report::Found(output.raw_json.clone())
+    );
+    assert_eq!(report(&pool, failed).await.unwrap(), Report::NotProbed);
+    assert_eq!(
+        report(&pool, MediaFileId::generate()).await.unwrap(),
+        Report::NoFile
+    );
 }
