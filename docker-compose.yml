@@ -1,0 +1,41 @@
+# Lūx with Docker Compose. From a clone of this repository:
+#
+#   docker compose up --detach --build
+#
+# then open http://<your NAS>:8040 and add a library for each directory you
+# mounted under /media. The README covers permissions, backups and upgrading.
+
+services:
+  lux:
+    build:
+      context: .
+      args:
+        # The commit, shown in the sidebar and /api/health. Optional:
+        # LUX_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
+        LUX_COMMIT: ${LUX_COMMIT:-}
+    image: lux:local
+    container_name: lux
+    restart: unless-stopped
+    # The image runs as 1000:1000. To use a directory owned by someone else
+    # for /data (on Unraid, nobody:users), run as its owner instead:
+    # user: "99:100"
+    ports:
+      - "8040:8040"
+    # environment:
+    #   # How many files a scan probes at once (1 to 32, default 4).
+    #   LUX_PROBE_CONCURRENCY: "2"
+    #   LUX_LOG: "warn,lux=debug"
+    volumes:
+      # The database. A named volume is created writable by 1000:1000. For a
+      # directory on the host instead (on a local disk, not a network share),
+      # create it and give it to the user Lūx runs as first:
+      #   mkdir -p /srv/lux && chown 1000:1000 /srv/lux
+      # - /srv/lux:/data
+      - lux-data:/data
+      # Your media, read-only: Lūx never writes to it. Mount each directory
+      # wherever you like under /media, and add those paths as libraries.
+      - /path/to/movies:/media/movies:ro
+      - /path/to/shows:/media/shows:ro
+
+volumes:
+  lux-data:
