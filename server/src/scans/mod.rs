@@ -31,6 +31,7 @@ pub use store::{
 };
 
 use crate::ids::{LibraryId, LibraryScanId, ScanId};
+use crate::text_enum::text_enum;
 use crate::timestamp::Timestamp;
 
 /// What the user asks to scan: the body of `POST /api/scans`.
@@ -117,39 +118,6 @@ pub enum LibraryScanStatus {
     Completed,
     Cancelled,
     Failed,
-}
-
-/// A status that isn't one of the column's values. The table's CHECK
-/// constraint rules it out, so this is a bug.
-#[derive(Debug, thiserror::Error)]
-#[error("unknown status {0:?}")]
-pub struct UnknownStatus(String);
-
-macro_rules! text_enum {
-    ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
-        impl $name {
-            pub fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text),+
-                }
-            }
-
-            pub fn is_finished(self) -> bool {
-                !matches!(self.as_str(), "pending" | "running")
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = UnknownStatus;
-
-            fn try_from(text: String) -> Result<Self, Self::Error> {
-                match text.as_str() {
-                    $($text => Ok(Self::$variant),)+
-                    _ => Err(UnknownStatus(text)),
-                }
-            }
-        }
-    };
 }
 
 text_enum!(ScanStatus {

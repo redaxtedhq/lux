@@ -95,26 +95,14 @@ async fn run_libraries(
     status
 }
 
-/// Writes against a busy or briefly failing database are tried this many
-/// times, a second apart, before giving up.
-const RECORD_END_ATTEMPTS: u32 = 5;
-
 /// Records how the scan ended, trying again if the database fails. If it
 /// never succeeds, the scan stays `running` in the database (and its library
 /// scans with it) until the next start marks it failed.
 pub async fn record_end(db: &SqlitePool, id: ScanId, status: ScanStatus, error: Option<&str>) {
-    for attempt in 1..=RECORD_END_ATTEMPTS {
-        match super::finish(db, id, status, error, Timestamp::now()).await {
-            Ok(()) => return,
-            Err(db_error) if attempt < RECORD_END_ATTEMPTS => {
-                tracing::warn!(error = %db_error, attempt, "couldn't record the end of the scan; trying again");
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
-            Err(db_error) => {
-                tracing::error!(error = %db_error, "couldn't record the end of the scan; giving up");
-            }
-        }
-    }
+    crate::db::record_with_retries("the end of the scan", || {
+        super::finish(db, id, status, error, Timestamp::now())
+    })
+    .await;
 }
 
 /// Runs one library scan. `None` if its library was removed while it waited.

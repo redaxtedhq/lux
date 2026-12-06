@@ -1,6 +1,7 @@
 //! The HTTP surface: a JSON API under `/api`, and the web app everywhere else.
 
 mod assets;
+mod audits;
 mod error;
 pub mod extract;
 mod health;
@@ -45,6 +46,7 @@ fn routes(state: AppState) -> Router {
         .route("/health", get(health::show))
         .merge(libraries::routes())
         .merge(scans::routes())
+        .merge(audits::routes())
         .method_not_allowed_fallback(method_not_allowed)
         // Applies to JSON endpoints only. Streaming responses (server events,
         // backup downloads) are mounted outside this router when they arrive.

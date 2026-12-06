@@ -1,4 +1,4 @@
-//! axum's `Json` and `Path`, but rejecting bad requests with our error body
+//! axum's `Json`, `Path` and `Query`, but rejecting bad requests with our error body
 //! instead of axum's plain-text one.
 
 use axum::extract::{FromRequest, FromRequestParts, Request};
@@ -47,6 +47,25 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let axum::extract::Path(value) =
             axum::extract::Path::<T>::from_request_parts(parts, state).await?;
+
+        Ok(Self(value))
+    }
+}
+
+/// Values from the query string, such as which page to show.
+#[derive(Debug, Clone, Copy)]
+pub struct Query<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for Query<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let axum::extract::Query(value) =
+            axum::extract::Query::<T>::from_request_parts(parts, state).await?;
 
         Ok(Self(value))
     }

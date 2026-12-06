@@ -1,6 +1,7 @@
 //! Scans end to end, through the API: libraries in temporary directories, a
 //! temporary database, and a stand-in ffprobe that answers with a fixture
-//! report. No real media is read.
+//! report. No real media is read. Audit runs share the scans' job slot, so
+//! the tests of the two together are here too.
 //!
 //! The stand-in logs each path it's asked about, so tests can tell what was
 //! probed. Files named `*broken*` fail to probe, and files named `*slow*`
@@ -597,4 +598,120 @@ async fn test_no_scan_starts_once_shutdown_begins() {
         .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["code"], "shutting_down");
+}
+
+#[tokio::test]
+async fn test_no_job_starts_once_shutdown_begins() {
+    let harness = Harness::new().await;
+
+    harness.state.jobs.begin_shutdown();
+
+    let (status, body) = harness.post("/api/audit-runs", Value::Null).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "shutting_down");
+}
+
+async fn run_audits(harness: &Harness) -> Value {
+    let (status, run) = harness.post("/api/audit-runs", Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{run}");
+    let id = run["id"].as_str().expect("test setup").to_owned();
+
+    for _ in 0..500 {
+        let (_, run) = harness.get(&format!("/api/audit-runs/{id}")).await;
+        if run["status"] != "running" {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("audit run {id} didn't finish");
+}
+
+/// The fixture the stand-in answers with is 1080p at under 4 Mb/s.
+#[tokio::test]
+async fn test_audits_find_what_scans_saved_and_never_run_alongside_one() {
+    let harness = Harness::new().await;
+    let movies = harness.add_library("Movies", "movies").await;
+    harness.write("movies/Heat (1995).mkv", "a");
+    harness.scan(Some(&movies)).await;
+
+    let run = run_audits(&harness).await;
+    assert_eq!(run["status"], "completed", "{run}");
+
+    let (_, overview) = harness.get("/api/audits").await;
+    assert_eq!(overview["lastRun"], run);
+    assert_eq!(overview["isOutdated"], false);
+    let (_, findings) = harness.get("/api/audits/low-1080p-bitrate/findings").await;
+    assert_eq!(findings["total"], 1, "{findings}");
+    assert_eq!(findings["results"][0]["fileName"], "Heat (1995).mkv");
+    assert_eq!(findings["results"][0]["libraryName"], "Movies");
+
+    // While a scan runs, the audits wait.
+    harness.write("movies/slow.mkv", "b");
+    let scan = harness.start(Some(&movies)).await;
+    harness.hanging_probes(1).await;
+    let (status, body) = harness.post("/api/audit-runs", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "scan_running");
+    harness
+        .post(&format!("/api/scans/{scan}/cancel"), Value::Null)
+        .await;
+    harness.wait_until_finished(&scan).await;
+
+    // A scan that saves a file makes the findings out of date.
+    std::fs::remove_file(harness.path("movies/slow.mkv")).expect("test setup");
+    harness.write("movies/Ronin (1998).mkv", "c");
+    harness.scan(Some(&movies)).await;
+    let (_, overview) = harness.get("/api/audits").await;
+    assert_eq!(overview["isOutdated"], true);
+
+    // A scan that removes one takes its findings with it.
+    std::fs::remove_file(harness.path("movies/Heat (1995).mkv")).expect("test setup");
+    harness.scan(Some(&movies)).await;
+    let (_, findings) = harness.get("/api/audits/low-1080p-bitrate/findings").await;
+    assert_eq!(findings["total"], 0, "{findings}");
+}
+
+/// A run holds the slot from before it's recorded: here, recording it waits
+/// on another connection's write.
+#[tokio::test]
+async fn test_no_scan_starts_while_the_audits_run() {
+    let harness = Harness::new().await;
+    harness.add_library("Movies", "movies").await;
+
+    let mut blocker = harness.db().acquire().await.expect("test setup");
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *blocker)
+        .await
+        .expect("test setup");
+
+    let app = harness.app.clone();
+    let starting = tokio::spawn(async move {
+        let request = json_request("POST", "/api/audit-runs", &Value::Null);
+        app.oneshot(request).await.expect("test setup").status()
+    });
+
+    // The test's runtime has one thread: while this sleeps, the request runs
+    // until it waits on the lock, having taken the slot.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (status, body) = harness
+        .post("/api/scans", json!({ "libraryId": null }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "audit_running");
+
+    sqlx::query("ROLLBACK")
+        .execute(&mut *blocker)
+        .await
+        .expect("test setup");
+    drop(blocker);
+    assert_eq!(starting.await.expect("test setup"), StatusCode::ACCEPTED);
+
+    for _ in 0..250 {
+        let (_, active) = harness.get("/api/audit-runs/active").await;
+        if active.is_null() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the audit run didn't finish");
 }
