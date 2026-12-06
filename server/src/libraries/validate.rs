@@ -9,7 +9,9 @@
 //!   what it means depends on symlinks. The filesystem root is refused.
 //! - Libraries can't nest: a path can't equal, contain or sit inside another
 //!   library's path. Compared component by component, so `/media/movies` and
-//!   `/media/movies-4k` don't overlap.
+//!   `/media/movies-4k` don't overlap. When the directory is checked (below),
+//!   it's compared again with symbolic links resolved, so `/media/films`, a
+//!   link to `/mnt/disk1/movies`, overlaps a library at `/mnt/disk1/movies`.
 //! - An enabled library's directory must exist and be readable when it's
 //!   added, moved or enabled. A disabled library's needn't, so one can be set
 //!   up before its share is mounted, and an enabled one can be renamed while
@@ -70,6 +72,14 @@ pub async fn check(
     if needs_directory
         && !errors.contains(PATH)
         && let Err(message) = check_directory(&normalized.path).await
+    {
+        errors.add(PATH, message);
+    }
+
+    if needs_directory
+        && !errors.contains(PATH)
+        && let Some(message) =
+            resolved_conflict(&normalized.path, all, current.map(|current| current.id)).await
     {
         errors.add(PATH, message);
     }
@@ -199,6 +209,50 @@ fn path_conflict(path: &str, others: &[&Library]) -> Option<String> {
             None
         }
     })
+}
+
+/// [`path_conflict`], with symbolic links resolved, against the libraries
+/// whose directories can be resolved now. One whose share isn't mounted can't
+/// be, and is skipped: it's checked again when it's enabled or moved.
+///
+/// Only checked when the directory is, since it reads every library's path,
+/// and the check against concurrent saves (see [`check_conflicts`]) is only
+/// by text. Both are about the overlap the walk could see, which never
+/// follows a link below a library's directory: only the directory itself can
+/// be one.
+async fn resolved_conflict(
+    path: &str,
+    all: &[Library],
+    current: Option<LibraryId>,
+) -> Option<String> {
+    let resolved = tokio::fs::canonicalize(path).await.ok()?;
+    let resolved = resolved.to_str()?;
+
+    for library in all.iter().filter(|library| current != Some(library.id)) {
+        let Ok(other) = tokio::fs::canonicalize(&library.path).await else {
+            continue;
+        };
+        let Some(other) = other.to_str() else {
+            continue;
+        };
+
+        let overlap = if resolved == other {
+            "is the same directory as"
+        } else if is_inside(resolved, other) {
+            "is inside"
+        } else if is_inside(other, resolved) {
+            "contains"
+        } else {
+            continue;
+        };
+
+        return Some(format!(
+            "Through a symbolic link, this {overlap} the library “{}” ({}). Libraries can't overlap.",
+            library.name, library.path
+        ));
+    }
+
+    None
 }
 
 /// Opens the directory without listing it: enough to know it's there and
@@ -404,6 +458,48 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_paths_conflict_through_symbolic_links() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("disk");
+        std::fs::create_dir_all(disk.join("movies/4k")).unwrap();
+        symlink(disk.join("movies"), dir.path().join("films")).unwrap();
+        symlink(disk.join("movies/4k"), dir.path().join("uhd")).unwrap();
+        symlink(&disk, dir.path().join("everything")).unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let all = [
+            library("Movies", &path("disk/movies")),
+            // Not mounted: can't be resolved, so it's no conflict.
+            library("Offline", "/nonexistent/share"),
+        ];
+
+        for (name, expected) in [
+            ("films", "is the same directory as"),
+            ("uhd", "is inside"),
+            ("everything", "contains"),
+        ] {
+            let errors = check(&fields("New", &path(name), true), &all, None)
+                .await
+                .unwrap_err();
+            let message = errors.get(PATH).unwrap();
+
+            assert!(message.contains(expected), "{name}: {message}");
+            assert!(message.contains("“Movies”"), "{name}: {message}");
+        }
+
+        // The library itself, edited, is no conflict.
+        check(&fields("Movies", &path("films"), true), &all, Some(&all[0]))
+            .await
+            .unwrap();
+
+        // A disabled library's directory isn't read, so it isn't compared.
+        check(&fields("New", &path("films"), false), &all, None)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
