@@ -77,7 +77,7 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 - Validation happens only on the server. The web app submits what was typed and shows the server's messages.
 - Request bodies and query strings reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
-- JSON answers carry `Cache-Control: no-store`: they're live, and no answer may be reused. (WebKit answered a request
+- API answers, errors included, carry `Cache-Control: no-store`: they're live, and no answer may be reused. (WebKit answered a request
   for a run's state, made just after the run finished, with the answer to an identical one made just before, and the
   Audits page showed the run as running for good.)
 - **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
@@ -253,7 +253,9 @@ findings with it.
 | `GET /api/events` | `text/event-stream`, until it's ended |        |
 
 Jobs publish what they do on an in-process bus (`server/src/events.rs`), and `GET /api/events` streams it as
-server-sent events. Each event's `data` is one JSON object with a `type`:
+server-sent events. The stream opens with a comment, so the body starts at once (Firefox doesn't report a stream
+open until some of it arrives), and a comment every 15 seconds keeps proxies from closing it. Each event's `data`
+is one JSON object with a `type`:
 
 | `type`                  | Fields                                           | When                                                     |
 | ----------------------- | ------------------------------------------------ | -------------------------------------------------------- |
@@ -498,16 +500,17 @@ the embedded assets and the server's real HTTP as well as the browser-only parts
 with a temporary database, libraries in a temporary directory, and a stand-in ffprobe that answers with the
 server's ffprobe fixtures: a file's content names the fixture, or says `broken`, and a file marked `gated` isn't
 probed until the test opens the gate, so a test can watch a scan while it runs instead of racing it. Tests set up
-through the API and check what the pages show. Each server is stopped with SIGTERM, and must exit cleanly.
+through the API and check what the pages show. Each server is stopped with SIGTERM, and must exit cleanly within ten seconds
+(what `docker stop` gives it), or it's killed and its test fails.
 
 They're part of `just ci` and run in their own CI job, whose image has both toolchains and the browsers for the
 Playwright version `web/package.json` pins (exactly, so the two can't drift). Not in `just test`: they need the
 release build and the browsers (`just setup-e2e`). Playwright's downloaded browsers don't run on NixOS, which the
 flake doesn't cater for yet.
 
-They found two server bugs, both fixed: WebKit reusing an answer (see "API conventions"), and, on macOS only, a
-quick probe waiting for a slow one. On macOS the standard library makes a child's pipes and marks them
-close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
+They found three server bugs, all fixed: WebKit reusing an answer (see "API conventions"), Firefox not seeing the
+event stream open until its first keep-alive (see "Events"), and, on macOS only, a quick probe waiting for a slow
+one. On macOS the standard library makes a child's pipes and marks them close-on-exec in two steps, so an ffprobe started by another thread in between inherited the first one's pipes and
 held them open; ffprobe is now started by one thread at a time.
 
 ## Changes from the old app
