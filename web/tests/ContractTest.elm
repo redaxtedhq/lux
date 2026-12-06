@@ -7,6 +7,7 @@ it accepts, checked against the fixtures the server's tests render (see
 
 import Api
 import Api.Audit as Audit
+import Api.Event as Event exposing (Event)
 import Api.Library as Library
 import Api.MediaFile as MediaFile
 import Api.Scan as Scan
@@ -252,6 +253,25 @@ suite =
                     decode (Decode.nullable Audit.runDecoder) ContractFixtures.noActiveAuditRun
                         |> Expect.equal (Ok Nothing)
             ]
+        , describe "events"
+            (List.map
+                (\( name, json, expected ) ->
+                    test name <|
+                        \_ ->
+                            decode Event.decoder json
+                                |> Result.map summarizeEvent
+                                |> Expect.equal (Ok expected)
+                )
+                [ ( "scan started", ContractFixtures.eventScanStarted, "scan started 01938f2b-0000-7000-8000-000000000001" )
+                , ( "library scan started", ContractFixtures.eventLibraryScanStarted, "library scan started" )
+                , ( "scan progress", ContractFixtures.eventScanProgress, "scan 01938f2b-0000-7000-8000-000000000001 running: Anime, Movies, TV shows" )
+                , ( "library scan finished", ContractFixtures.eventLibraryScanFinished, "library scan finished" )
+                , ( "scan finished", ContractFixtures.eventScanFinished, "scan finished 01938f2b-0000-7000-8000-000000000002" )
+                , ( "audit run started", ContractFixtures.eventAuditRunStarted, "audit run started 01938f2c-0000-7000-8000-000000000002" )
+                , ( "audit run finished", ContractFixtures.eventAuditRunFinished, "audit run finished 01938f2c-0000-7000-8000-000000000003: failed" )
+                , ( "resync", ContractFixtures.eventResync, "resync" )
+                ]
+            )
         , describe "errors"
             [ test "without fields" <|
                 \_ ->
@@ -286,6 +306,55 @@ suite =
                         |> Expect.equal (Ok "audit_not_found")
             ]
         ]
+
+
+{-| What an event says, in a form tests can compare: ids are opaque.
+-}
+summarizeEvent : Event -> String
+summarizeEvent event =
+    case event of
+        Event.ScanStarted id ->
+            "scan started " ++ Scan.idToString id
+
+        Event.ScanProgress scan ->
+            "scan "
+                ++ Scan.idToString scan.id
+                ++ (if Scan.isRunning scan then
+                        " running: "
+
+                    else
+                        " not running: "
+                   )
+                ++ String.join ", " (List.map .libraryName scan.libraries)
+
+        Event.LibraryScanStarted ->
+            "library scan started"
+
+        Event.LibraryScanFinished ->
+            "library scan finished"
+
+        Event.ScanFinished id ->
+            "scan finished " ++ Scan.idToString id
+
+        Event.AuditRunStarted id ->
+            "audit run started " ++ Audit.runIdToString id
+
+        Event.AuditRunFinished id status ->
+            "audit run finished "
+                ++ Audit.runIdToString id
+                ++ (case status of
+                        Audit.Running ->
+                            ": running"
+
+                        Audit.Completed ->
+                            ": completed"
+
+                        Audit.Failed ->
+                            ": failed"
+                   )
+
+        Event.Resync ->
+            "resync"
 
 
 summarizeRun :

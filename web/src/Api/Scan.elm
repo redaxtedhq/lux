@@ -1,5 +1,5 @@
 module Api.Scan exposing
-    ( Scan, Id, idToString, Status(..), isRunning
+    ( Scan, Id, idToString, idDecoder, Status(..), isRunning
     , LibraryScan, LibraryStatus(..), Files
     , decoder, encodeStart
     , start, active, get, cancel
@@ -7,9 +7,9 @@ module Api.Scan exposing
 
 {-| Scans: finding the media files in the libraries, and probing the new and
 changed ones. One runs at a time, in the background; the server says how far
-it has got, and the web app asks again until it's done.
+it has got, and its progress comes over the event stream (`Api.Event`).
 
-@docs Scan, Id, idToString, Status, isRunning
+@docs Scan, Id, idToString, idDecoder, Status, isRunning
 @docs LibraryScan, LibraryStatus, Files
 @docs decoder, encodeStart
 @docs start, active, get, cancel
@@ -53,6 +53,11 @@ type Id
 idToString : Id -> String
 idToString (Id id) =
     id
+
+
+idDecoder : Decoder Id
+idDecoder =
+    Decode.map Id Decode.string
 
 
 type Status
@@ -106,7 +111,7 @@ type alias Files =
 decoder : Decoder Scan
 decoder =
     Decode.map8 Scan
-        (Decode.field "id" (Decode.map Id Decode.string))
+        (Decode.field "id" idDecoder)
         (Decode.field "libraryId" (Decode.nullable Library.idDecoder))
         (Decode.field "status" statusDecoder)
         (Decode.field "isCancelling" Decode.bool)
