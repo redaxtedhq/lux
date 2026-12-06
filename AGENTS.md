@@ -48,7 +48,8 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 
 The `justfile` is the single entry point. Recipe names use hyphens.
 
-- `just setup`: install web dependencies.
+- `just setup`: install web dependencies. `just setup-browser`: install the Chromium the Playwright MCP server
+  drives (once, and after upgrading `@playwright/mcp`).
 - `just dev`: server (restarts on change) plus Vite on http://localhost:5173, which proxies `/api`.
 - `just build`: release binary with the web app embedded; `just build-web` builds only the web app.
 - `just check`: type-check both sides. `just lint` / `just lint-fix`. `just fmt` / `just fmt-check`. The check
@@ -74,6 +75,10 @@ The `justfile` is the single entry point. Recipe names use hyphens.
   only.
 
 ## Testing and validation
+
+To see a web change in a real browser, use the `playwright` MCP server (configured in `.mcp.json` for Claude Code
+and `.pi/mcp.json` for pi) rather than writing a browser script. Serve the app with `just dev`, or `just build-web`
+and then the server, against a temporary database (`LUX_DATABASE_PATH`) with libraries in temporary directories.
 
 Add or update tests for changed behavior. For code changes run `just check`, `just lint` and the relevant tests;
 `just ci` before declaring a milestone done. Report what ran and what didn't; don't imply tests passed if they
