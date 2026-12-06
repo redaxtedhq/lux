@@ -122,9 +122,9 @@ between. A library still waiting for its turn can be moved (the scan reads its p
 (the scan skips it).
 
 Known gaps, deliberately left for later: times are shown with the browser's current UTC offset, which is wrong by an
-hour for dates on the other side of a daylight-saving change (M7b, with the formatting preferences). The overlap check sees symbolic
-links, but not bind mounts, nor a link created after the library was saved; and the recheck inside the write's
-transaction compares text only. All of these can make one directory's files appear in two libraries under two
+hour for dates on the other side of a daylight-saving change (M7b, with the formatting preferences). The overlap
+check sees symbolic links, but not bind mounts, nor a link created after the library was saved; and the recheck
+inside the write's transaction compares text only. All of these can make one directory's files appear in two libraries under two
 paths, never move a file from one library to another, since files are identified by path.
 
 ### Scans
