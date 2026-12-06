@@ -122,9 +122,87 @@ async fn test_probe_a_real_file() {
     assert_eq!(audio.language.as_deref(), Some("fre"));
     assert_eq!(audio.title.as_deref(), Some("Main"));
 
-    // The raw report is kept verbatim.
     let raw: serde_json::Value = serde_json::from_str(&output.raw_json).unwrap();
     assert_eq!(raw["streams"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn test_the_raw_report_is_kept_byte_for_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    // Odd spacing, key order and number spelling that re-serializing would lose.
+    let report = r#"{ "streams" : [ ], "format":{"size":"10","duration":"1.50"} }"#;
+    let program = fake_ffprobe(
+        dir.path(),
+        &format!(
+            "case \"$1\" in -version) echo 'ffprobe version 0.0-fake' ;; *) printf '%s' '{report}' ;; esac"
+        ),
+    );
+
+    let output = Ffprobe::detect(program, TIMEOUT)
+        .await
+        .unwrap()
+        .probe(Path::new("movie.mkv"))
+        .await
+        .unwrap();
+
+    assert_eq!(output.raw_json, report);
+    assert_eq!(output.metadata.duration_ms, Some(1500));
+}
+
+#[tokio::test]
+async fn test_runaway_output_is_stopped_not_buffered() {
+    let dir = tempfile::tempdir().unwrap();
+    // 32 MiB of stdout, twice the limit.
+    let program = fake_ffprobe(
+        dir.path(),
+        "case \"$1\" in -version) echo 'ffprobe version 0.0-fake' ;; *) head -c 33554432 /dev/zero ;; esac",
+    );
+
+    let error = Ffprobe::detect(program, TIMEOUT)
+        .await
+        .unwrap()
+        .probe(Path::new("movie.mkv"))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, ProbeError::OutputTooLarge(_)),
+        "expected OutputTooLarge, got {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_a_flood_of_warnings_is_drained_and_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    // Far more stderr than a pipe buffers: ffprobe would block on it if it
+    // weren't read while waiting. The report itself is fine.
+    let program = fake_ffprobe(
+        dir.path(),
+        "case \"$1\" in -version) echo 'ffprobe version 0.0-fake' ;; \
+         *) head -c 8388608 /dev/zero | tr '\\0' 'w' >&2; echo '{}' ;; esac",
+    );
+    let ffprobe = Ffprobe::detect(program, TIMEOUT).await.unwrap();
+
+    assert!(ffprobe.probe(Path::new("movie.mkv")).await.is_ok());
+
+    // And when it fails, only the start of all that is kept.
+    let failing = fake_ffprobe(
+        dir.path(),
+        "case \"$1\" in -version) echo 'ffprobe version 0.0-fake' ;; \
+         *) head -c 8388608 /dev/zero | tr '\\0' 'w' >&2; exit 1 ;; esac",
+    );
+    let error = Ffprobe::detect(failing, TIMEOUT)
+        .await
+        .unwrap()
+        .probe(Path::new("movie.mkv"))
+        .await
+        .unwrap_err();
+
+    let ProbeError::Failed { stderr, .. } = &error else {
+        panic!("expected Failed, got {error:?}");
+    };
+    assert!(stderr.len() < 4096, "{} bytes kept", stderr.len());
+    assert!(stderr.starts_with("www") && stderr.ends_with('…'));
 }
 
 #[tokio::test]

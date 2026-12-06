@@ -3,9 +3,10 @@
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::metadata::MediaMetadata;
@@ -14,6 +15,11 @@ use super::parse::parse;
 /// Kept with a probe failure so the UI can say why. ffprobe's errors are a line
 /// or two; anything longer is noise from a badly broken file.
 const MAX_STDERR_BYTES: usize = 2048;
+
+/// A report is a few kilobytes per stream. Past this, something other than a
+/// media file's headers is being printed, and holding it all would cost the
+/// NAS its memory.
+const MAX_STDOUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// A working `ffprobe`, checked at startup.
 #[derive(Debug, Clone)]
@@ -38,6 +44,9 @@ pub enum ProbeError {
 
     #[error("ffprobe took longer than {}s and was stopped", .0.as_secs())]
     TimedOut(Duration),
+
+    #[error("ffprobe wrote more than {} MiB and was stopped", .0 / (1024 * 1024))]
+    OutputTooLarge(usize),
 
     #[error("ffprobe failed ({}): {stderr}", exit_code.map_or_else(|| "killed by a signal".into(), |code| format!("exit code {code}")))]
     Failed {
@@ -72,14 +81,14 @@ impl Ffprobe {
             reason,
         };
 
-        let output = run(&program, ["-version"], timeout)
+        let stdout = run(&program, ["-version"], timeout)
             .await
             .map_err(|error| match error {
                 ProbeError::Spawn(error) => unavailable(error.to_string()),
                 other => unavailable(other.to_string()),
             })?;
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = String::from_utf8_lossy(&stdout);
         let version = parse_version(&stdout)
             .ok_or_else(|| unavailable("it didn't report a version".into()))?;
 
@@ -122,9 +131,9 @@ impl Ffprobe {
             path.as_os_str(),
         ];
 
-        let output = run(&self.program, args, self.timeout).await?;
-        let metadata = parse(&output.stdout).map_err(ProbeError::InvalidOutput)?;
-        let raw_json = String::from_utf8(output.stdout).map_err(|error| {
+        let stdout = run(&self.program, args, self.timeout).await?;
+        let metadata = parse(&stdout).map_err(ProbeError::InvalidOutput)?;
+        let raw_json = String::from_utf8(stdout).map_err(|error| {
             ProbeError::InvalidOutput(serde::de::Error::custom(error.utf8_error()))
         })?;
 
@@ -132,35 +141,88 @@ impl Ffprobe {
     }
 }
 
-async fn run<I, S>(program: &Path, args: I, timeout: Duration) -> Result<Output, ProbeError>
+/// Runs ffprobe to completion and returns what it printed on stdout.
+async fn run<I, S>(program: &Path, args: I, timeout: Duration) -> Result<Vec<u8>, ProbeError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let child = Command::new(program)
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // Dropping the future (timeout, cancelled scan, shutdown) kills ffprobe
-        // instead of leaving it running against the NAS.
+        // Dropping the child (timeout, oversized output, cancelled scan,
+        // shutdown) kills ffprobe instead of leaving it running against the NAS.
         .kill_on_drop(true)
         .spawn()
         .map_err(ProbeError::Spawn)?;
 
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
-        .await
-        .map_err(|_| ProbeError::TimedOut(timeout))?
-        .map_err(ProbeError::Spawn)?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(ProbeError::Spawn(io::Error::other(
+            "ffprobe's output wasn't captured",
+        )));
+    };
 
-    if !output.status.success() {
+    // Both pipes are drained while waiting, so a chatty ffprobe can't block on
+    // a full pipe, and neither is held in memory past its limit.
+    let finished = async {
+        tokio::try_join!(
+            read_at_most(stdout, MAX_STDOUT_BYTES),
+            read_head(stderr, MAX_STDERR_BYTES),
+            async { child.wait().await.map_err(ProbeError::Spawn) },
+        )
+    };
+
+    let (stdout, stderr, status): (Vec<u8>, Vec<u8>, ExitStatus) =
+        tokio::time::timeout(timeout, finished)
+            .await
+            .map_err(|_| ProbeError::TimedOut(timeout))??;
+
+    if !status.success() {
         return Err(ProbeError::Failed {
-            exit_code: output.status.code(),
-            stderr: stderr_excerpt(&output.stderr),
+            exit_code: status.code(),
+            stderr: stderr_excerpt(&stderr),
         });
     }
 
-    Ok(output)
+    Ok(stdout)
+}
+
+/// All of `reader`, or [`ProbeError::OutputTooLarge`] once it passes `limit`.
+async fn read_at_most(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, ProbeError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(ProbeError::Spawn)?;
+
+    if bytes.len() > limit {
+        return Err(ProbeError::OutputTooLarge(limit));
+    }
+
+    Ok(bytes)
+}
+
+/// The first `limit` bytes of `reader` (plus one, so [`stderr_excerpt`] can
+/// tell it was cut), reading and discarding the rest.
+async fn read_head(
+    mut reader: impl AsyncRead + Unpin,
+    limit: usize,
+) -> Result<Vec<u8>, ProbeError> {
+    let mut head = Vec::new();
+    (&mut reader)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut head)
+        .await
+        .map_err(ProbeError::Spawn)?;
+
+    tokio::io::copy(&mut reader, &mut tokio::io::sink())
+        .await
+        .map_err(ProbeError::Spawn)?;
+
+    Ok(head)
 }
 
 fn stderr_excerpt(stderr: &[u8]) -> String {
