@@ -101,8 +101,15 @@ before saving, and checks that:
 - an enabled library's directory exists and is readable, when the library is added, moved or enabled. A disabled
   library can point at a share that isn't mounted yet, and an enabled one can be renamed while its share is down.
 
-Removing a library removes its media files from the database; nothing on disk is touched. Moving one takes its
-files with it (see `libraries::update`).
+Saving checks the other libraries again inside the write's transaction, so concurrent saves can't create a
+conflict. Removing a library removes its media files from the database; nothing on disk is touched. A new path
+elsewhere takes the library's files with it (a share mounted somewhere new); a path inside the old one drops the
+files outside it; a path around the old one keeps every file as it is (see `libraries::update`).
+
+Known gaps, deliberately left for later: paths are compared as text, so a symlink to another library's directory
+isn't seen as an overlap (M5, with the walker); the page can show a stale list if two refreshes answer out of order
+(M7, with live updates); and times are shown with the browser's current UTC offset, which is wrong by an hour for
+dates on the other side of a daylight-saving change (M7, with the formatting preferences).
 
 ## Web app
 
