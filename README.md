@@ -30,7 +30,7 @@ docker build --build-arg LUX_COMMIT="$(git rev-parse --short HEAD)" -t lux:local
 Then run it with your media mounted read-only under `/media`, and its database in a volume:
 
 ```sh
-docker run --detach --name lux --restart unless-stopped \
+docker run --detach --name lux --restart unless-stopped --stop-timeout 10 \
   --publish 8040:8040 \
   --volume lux-data:/data \
   --volume /path/to/movies:/media/movies:ro \
@@ -51,14 +51,16 @@ docker compose up --detach --build
 
 ### Unraid
 
-There's no Community Applications template yet. Build the image as above (in Unraid's terminal, or elsewhere and
-`docker save`/`docker load` it), then use Docker, Add Container:
+There's no Community Applications template yet. Build the image as above in Unraid's terminal, or on another machine
+for Unraid's platform (`docker build --platform linux/amd64 ...`: an image built on an Apple-silicon Mac won't run on
+Unraid otherwise) and move it over with `docker save lux:local | ssh root@tower docker load`. Then use Docker, Add
+Container:
 
 | Field             | Value                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | Repository        | `lux:local`                                                                                |
 | Network Type      | Bridge                                                                                     |
-| Extra Parameters  | `--user 99:100`, so it can write to appdata, which belongs to `nobody:users`               |
+| Extra Parameters  | `--user 99:100 --stop-timeout 10`: appdata belongs to `nobody:users` (see below)           |
 | Port              | container port `8040`, host port `8040`                                                    |
 | Path (database)   | container path `/data`, host path `/mnt/user/appdata/lux` (on a cache pool, not the array) |
 | Path (each share) | container path `/media/movies`, host path `/mnt/user/movies`, access mode **Read Only**    |
@@ -102,7 +104,11 @@ server with a message naming the variable. The image sets the first four already
 
 Logs are plain text on standard output (`docker logs lux`). The image's health check runs `lux healthcheck`, which
 asks the server for `/api/health`; `docker ps` shows the result. Stopping the container (`docker stop`) cancels a
-running scan, which is recorded as cancelled, and exits within a few seconds.
+running scan, which is recorded as cancelled, and exits, usually in under a second. Lūx is built to stop within ten
+seconds whatever is going on (a request that never finishes is dropped after seven), which is how long `docker stop`
+traditionally waits before killing a container. Not every Docker's default is ten seconds, so the examples set it:
+`--stop-timeout 10`, or `stop_grace_period: 10s` in compose. A container killed mid-scan loses nothing but the scan,
+which is marked failed when Lūx starts again.
 
 ### Backup and restore
 
@@ -133,12 +139,13 @@ Take a backup first. Then update the clone, rebuild the image and recreate the c
 
 ```sh
 git pull
-docker build --build-arg LUX_COMMIT="$(git rev-parse --short HEAD)" -t lux:local .
+docker build --pull --build-arg LUX_COMMIT="$(git rev-parse --short HEAD)" -t lux:local .
 docker stop lux && docker rm lux
 docker run ...   # the same command as before
 ```
 
-With compose, `git pull && docker compose up --detach --build`. The new version updates the database when it starts.
+With compose, `git pull && docker compose build --pull && docker compose up --detach`. `--pull` fetches the
+newest Debian base image, which brings its security updates; without it, Docker reuses the base it already has. The new version updates the database when it starts.
 That can't be undone: to go back to an older version, restore the backup you took before upgrading. The version and
 commit running are at the bottom of the sidebar, and in `/api/health`.
 

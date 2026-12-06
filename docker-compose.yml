@@ -16,6 +16,9 @@ services:
     image: lux:local
     container_name: lux
     restart: unless-stopped
+    # How long `docker compose stop` waits before killing it. Lūx needs at most
+    # ten seconds; not every Docker's default is ten.
+    stop_grace_period: 10s
     # The image runs as 1000:1000. To use a directory owned by someone else
     # for /data (on Unraid, nobody:users), run as its owner instead:
     # user: "99:100"

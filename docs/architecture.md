@@ -169,8 +169,10 @@ Cancelling stops the walk at its next entry (or abandons it, if a stalled share 
 probes, and drops the running ones, which kills their ffprobe. Nothing is swept and `lastScannedAt` doesn't change.
 A cancel that arrives after the last file has been handled is too late, and the library scan completes: its walk
 was complete, so the sweep is still right. SIGTERM cancels the running scan at once, refuses new ones
-(`503 shutting_down`), and waits up to five seconds for the scan to record that it was cancelled; blocking work left
-over (a walk stuck on a dead share) gets one more second before the process exits anyway. Scans still `running` at
+(`503 shutting_down`), and gives open requests and the scan seven seconds, from the signal, to finish and record that
+it was cancelled. A request still open then (a client that stopped sending its body, a backup still being copied) is
+dropped. Closing the database gets up to one more second, and blocking work left over (a walk stuck on a dead share)
+one more, before the process exits anyway: nine seconds at most, inside the ten `docker stop` waits. Scans still `running` at
 startup (the process was killed) are marked failed, never resumed. That happens after the port is bound, so a second
 copy started by mistake on the same port exits without touching the first one's scan.
 
@@ -560,8 +562,13 @@ checksum in the Dockerfile too. Base images are tags, not digests, and Dependabo
   reaps its own children (tokio waits for each ffprobe, and kills one that's dropped), but as PID 1 it wouldn't reap
   processes it didn't start: an orphan (from a `docker exec`, say) stayed a zombie in a test without tini, and was
   reaped with it. `-s` keeps tini reaping when something else is PID 1 (`docker run --init`).
-- `docker stop` sends SIGTERM and waits ten seconds. Lūx cancels a running scan at once, waits up to five seconds
-  for it to be recorded, and exits (see "Scans"); the smoke test stops it mid-scan in well under a second.
+- `docker stop` sends SIGTERM, and kills the container if it hasn't exited after its stop timeout. Lūx cancels a
+  running scan at once and exits within nine seconds whatever is open (see "Scans"); usually in well under one. The
+  timeout is traditionally ten seconds, but Docker 29.7 made the default configurable (`default-stop-timeout`), and
+  the Docker Desktop this was written on kills after about three, which would cut short a stop held up by a stuck
+  request. An image can't set it, so the README's examples do (`--stop-timeout 10`, `stop_grace_period: 10s`), and
+  so does the smoke test. A container killed anyway loses the scan it was running, which is marked failed at the next
+  start.
 - **`HEALTHCHECK` runs `lux healthcheck`**, a subcommand that sends one HTTP/1.1 `GET /api/health` over a plain
   socket to the address `LUX_HOST` and `LUX_PORT` name (loopback when listening everywhere) and exits 0 on a 200.
   The image has no curl or wget, and the subcommand needs no new dependency. With `LUX_PORT=0` there's no port to
@@ -574,8 +581,13 @@ database a volume of its own. It checks that the server answers on a published p
 as 1000:1000 under tini as PID 1 (and as another user with `--user`), stops with the uid to fix when `/data` isn't
 writable, and that Docker reports it healthy. It scans the samples through the API and checks what the image's
 ffprobe found, including a failed probe. It checks that an orphan is reaped and that a cancelled scan leaves no
-ffprobe behind. Then it runs `docker stop` mid-scan, checks the exit code (0) and the time (under ten seconds),
-starts the container again, and checks that the scan was recorded as cancelled and the data kept. It removes the
+ffprobe behind. Then, with a scan running and a request whose body never arrives held open, it runs `docker stop`
+(with a ten-second stop timeout), checks the exit code (0), the time (under ten seconds; the request makes it wait
+out the seven) and that the request was dropped, starts the container again, and checks that the scan was recorded
+as cancelled and the data kept. The scans it cancels and stops are of 2,000 links to a sample with 16 audio tracks,
+probed one at a time: ten seconds or more of scanning, where the test acts within a second of the first probe.
+That's a margin rather than a gate (a gate would take a stand-in ffprobe, and the point is the real one), and a
+scan that finishes first fails the test with that reason. It removes the
 container, the volume and the temp dir however it ends. It needs only Docker, curl and bash, and ffmpeg on `PATH`
 or in an image (`LUX_SMOKE_FFMPEG_IMAGE`). JSON fields are picked out with `grep`, since the API's JSON is compact.
 
@@ -594,8 +606,9 @@ Deferred, with reasons:
 - **An Unraid template** needs a published image to point at. The README describes the fields to fill in instead.
 - **arm64 in CI**: only by hand for now. Natively it would need an arm64 queue and a manifest that joins the two;
   under emulation, compiling ffprobe and Lūx is slow, and emulation can hide failures.
-- **Security updates** reach the image only when it's rebuilt: Debian's packages on any rebuild, ffprobe only
-  when the Dockerfile's FFmpeg version is bumped, with the flake. ffprobe reads only headers, of files the user
+- **Security updates** reach the image only when it's rebuilt: Debian's when the build pulls a newer base image
+  (`docker build --pull`, as the README's upgrade steps do; a plain rebuild reuses the cached base and package
+  layers), ffprobe only when the Dockerfile's FFmpeg version is bumped, with the flake. ffprobe reads only headers, of files the user
   chose, so a timely FFmpeg bump on a security release is the commitment.
 - The CI server image's ffmpeg is Debian's (7.1.6), not the flake's 9.0.2. It generates the server tests' and the
   smoke test's media, which any recent ffmpeg can do; the probing that matters runs on 9.0.2 everywhere else.

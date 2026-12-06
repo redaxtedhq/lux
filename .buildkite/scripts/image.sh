@@ -6,6 +6,7 @@ set -euo pipefail
 
 registry="${BUILDKITE_HOSTED_REGISTRY_URL:?run this on a Buildkite hosted agent}"
 image="lux:ci-${BUILDKITE_BUILD_NUMBER:-local}"
+# --pull: the newest base images, as the README's upgrade steps build with.
 # Layers, the ffprobe build and the Rust dependencies above all, are cached in
 # the hosted registry between builds. Exporting every stage's layers (mode=max)
 # needs a BuildKit container rather than the Docker daemon's own builder.
@@ -18,6 +19,7 @@ docker buildx inspect "$builder" >/dev/null 2>&1 ||
 docker buildx build \
   --builder "$builder" \
   --platform linux/amd64 \
+  --pull \
   --build-arg LUX_COMMIT="${BUILDKITE_COMMIT:0:7}" \
   --cache-from "type=registry,ref=${cache}" \
   --cache-to "type=registry,ref=${cache},mode=max" \
