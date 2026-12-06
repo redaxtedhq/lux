@@ -120,9 +120,11 @@ mod tests {
             [
                 "audio_streams",
                 "libraries",
+                "library_scans",
                 "media_files",
                 "media_files_search",
                 "probes",
+                "scans",
                 "subtitle_streams",
                 "video_streams",
             ]

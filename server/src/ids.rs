@@ -68,6 +68,10 @@ macro_rules! id {
 id!(LibraryId);
 id!(MediaFileId);
 id!(
+    /// One user-started scan, of every enabled library or of one.
+    ScanId
+);
+id!(
     /// One library's part of a scan. Files a library scan finds are marked
     /// with its id, which is how the ones it didn't find are told apart.
     LibraryScanId

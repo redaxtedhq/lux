@@ -5,11 +5,14 @@
 
 pub mod config;
 pub mod db;
+pub mod events;
 pub mod http;
 pub mod ids;
+pub mod jobs;
 pub mod libraries;
 pub mod media;
 pub mod probe;
+pub mod scans;
 pub mod server;
 pub mod state;
 pub mod telemetry;

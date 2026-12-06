@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::jobs::Jobs;
 use crate::probe::Ffprobe;
 
 /// Cheap to clone: everything inside is shared.
@@ -11,13 +12,18 @@ use crate::probe::Ffprobe;
 pub struct AppState {
     pub db: SqlitePool,
     pub ffprobe: Arc<Ffprobe>,
+    pub jobs: Jobs,
 }
 
 impl AppState {
-    pub fn new(db: SqlitePool, ffprobe: Ffprobe) -> Self {
+    /// `probe_concurrency` is how many files a scan probes at once.
+    pub fn new(db: SqlitePool, ffprobe: Ffprobe, probe_concurrency: usize) -> Self {
+        let ffprobe = Arc::new(ffprobe);
+
         Self {
+            jobs: Jobs::new(db.clone(), ffprobe.clone(), probe_concurrency),
             db,
-            ffprobe: Arc::new(ffprobe),
+            ffprobe,
         }
     }
 
@@ -29,6 +35,6 @@ impl AppState {
             .await
             .expect("in-memory database");
 
-        Self::new(db, Ffprobe::unchecked("9.9.9-test"))
+        Self::new(db, Ffprobe::unchecked("9.9.9-test"), 1)
     }
 }

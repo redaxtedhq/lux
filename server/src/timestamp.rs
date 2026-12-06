@@ -26,7 +26,7 @@ impl Timestamp {
         Self::from_system_time(SystemTime::now())
     }
 
-    pub fn from_millis(millis: i64) -> Self {
+    pub const fn from_millis(millis: i64) -> Self {
         Self(millis)
     }
 
