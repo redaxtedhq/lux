@@ -3,8 +3,9 @@
 //! - A name is trimmed, non-empty, at most [`MAX_NAME_CHARS`] characters, free
 //!   of control characters, and unique ignoring case (full Unicode case
 //!   folding, so "Straße" and "STRASSE" are the same name).
-//! - A path is trimmed and normalized: absolute, no `.` components, no
-//!   repeated or trailing slashes. `..` is refused rather than resolved, since
+//! - A path is normalized: absolute, no `.` components, no repeated or
+//!   trailing slashes. Leading whitespace is dropped, but nothing else: a
+//!   directory's name may end with a space. `..` is refused rather than resolved, since
 //!   what it means depends on symlinks. The filesystem root is refused.
 //! - Libraries can't nest: a path can't equal, contain or sit inside another
 //!   library's path. Compared component by component, so `/media/movies` and
@@ -18,7 +19,8 @@ use std::io;
 
 use unicase::UniCase;
 
-use super::{Library, LibraryFields};
+use super::{Library, LibraryFields, is_inside};
+use crate::ids::LibraryId;
 use crate::validation::FieldErrors;
 
 /// Field names, as in the API.
@@ -41,45 +43,76 @@ pub async fn check(
     current: Option<&Library>,
 ) -> Result<LibraryFields, FieldErrors> {
     let mut errors = FieldErrors::new();
-    let others: Vec<&Library> = all
-        .iter()
-        .filter(|library| current.is_none_or(|current| current.id != library.id))
-        .collect();
 
-    let name = normalize_name(&fields.name)
-        .and_then(|name| match name_conflict(&name, &others) {
-            Some(message) => Err(message),
-            None => Ok(name),
-        })
-        .unwrap_or_else(|message| {
-            errors.add(NAME, message);
-            String::new()
-        });
+    let name = normalize_name(&fields.name).unwrap_or_else(|message| {
+        errors.add(NAME, message);
+        String::new()
+    });
+    let path = normalize_path(&fields.path).unwrap_or_else(|message| {
+        errors.add(PATH, message);
+        String::new()
+    });
+    let normalized = LibraryFields {
+        name,
+        path,
+        is_enabled: fields.is_enabled,
+    };
 
-    let path = normalize_path(&fields.path)
-        .and_then(|path| match path_conflict(&path, &others) {
-            Some(message) => Err(message),
-            None => Ok(path),
-        })
-        .unwrap_or_else(|message| {
-            errors.add(PATH, message);
-            String::new()
-        });
+    add_conflicts(
+        &normalized,
+        all,
+        current.map(|current| current.id),
+        &mut errors,
+    );
 
-    let needs_directory = fields.is_enabled
-        && current.is_none_or(|current| current.path != path || !current.is_enabled);
+    let needs_directory = normalized.is_enabled
+        && current.is_none_or(|current| current.path != normalized.path || !current.is_enabled);
     if needs_directory
         && !errors.contains(PATH)
-        && let Err(message) = check_directory(&path).await
+        && let Err(message) = check_directory(&normalized.path).await
     {
         errors.add(PATH, message);
     }
 
-    errors.into_result(LibraryFields {
-        name,
-        path,
-        is_enabled: fields.is_enabled,
-    })
+    errors.into_result(normalized)
+}
+
+/// The part of [`check`] that depends on the other libraries, for fields it
+/// has already normalized. Saving runs it again inside the write's
+/// transaction, so a concurrent save can't slip a conflict in between.
+pub fn check_conflicts(
+    fields: &LibraryFields,
+    all: &[Library],
+    current: Option<LibraryId>,
+) -> Result<(), FieldErrors> {
+    let mut errors = FieldErrors::new();
+    add_conflicts(fields, all, current, &mut errors);
+
+    errors.into_result(())
+}
+
+/// Skips fields that already have an error.
+fn add_conflicts(
+    fields: &LibraryFields,
+    all: &[Library],
+    current: Option<LibraryId>,
+    errors: &mut FieldErrors,
+) {
+    let others: Vec<&Library> = all
+        .iter()
+        .filter(|library| current != Some(library.id))
+        .collect();
+
+    if !errors.contains(NAME)
+        && let Some(message) = name_conflict(&fields.name, &others)
+    {
+        errors.add(NAME, message);
+    }
+    if !errors.contains(PATH)
+        && let Some(message) = path_conflict(&fields.path, &others)
+    {
+        errors.add(PATH, message);
+    }
 }
 
 fn normalize_name(input: &str) -> Result<String, String> {
@@ -101,7 +134,9 @@ fn normalize_name(input: &str) -> Result<String, String> {
 }
 
 fn normalize_path(input: &str) -> Result<String, String> {
-    let input = input.trim();
+    // Only leading whitespace goes: no absolute path starts with it, but a
+    // directory's name may well end with a space.
+    let input = input.trim_start();
 
     if input.is_empty() {
         return Err("Enter the directory's path.".into());
@@ -166,12 +201,6 @@ fn path_conflict(path: &str, others: &[&Library]) -> Option<String> {
     })
 }
 
-/// Whether normalized path `path` is strictly below normalized path `dir`.
-fn is_inside(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
 /// Opens the directory without listing it: enough to know it's there and
 /// that we may read it.
 async fn check_directory(path: &str) -> Result<(), String> {
@@ -200,7 +229,6 @@ fn describe(error: io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::LibraryId;
     use crate::timestamp::Timestamp;
 
     fn library(name: &str, path: &str) -> Library {
@@ -250,7 +278,8 @@ mod tests {
     fn test_normalize_path() {
         let cases = [
             ("/media/movies", "/media/movies"),
-            ("  /media/movies/  ", "/media/movies"),
+            ("  /media/movies/", "/media/movies"),
+            ("/media/Films ", "/media/Films "),
             ("/media//movies///", "/media/movies"),
             ("/media/./movies", "/media/movies"),
             ("/média/Films à voir", "/média/Films à voir"),
@@ -310,6 +339,24 @@ mod tests {
         ] {
             assert!(path_conflict(path, &others).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn test_check_conflicts_skips_the_library_being_edited() {
+        let movies = library("Movies", "/media/movies");
+        let all = [movies.clone(), library("TV", "/media/tv")];
+
+        check_conflicts(
+            &fields("movies", "/media/movies/4k", true),
+            &all,
+            Some(movies.id),
+        )
+        .unwrap();
+
+        let errors =
+            check_conflicts(&fields("tv", "/media/tv", true), &all, Some(movies.id)).unwrap_err();
+        assert!(errors.contains(NAME));
+        assert!(errors.contains(PATH));
     }
 
     #[tokio::test]

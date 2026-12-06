@@ -1,14 +1,15 @@
 //! Libraries: the directories the user wants scanned.
 //!
 //! [`add`] and [`edit`] are what the API calls: they check the user's fields
-//! (see [`validate`]) and then save them. The rest are plain functions over
-//! the table, which trust their input: the database itself enforces only
-//! unique paths, and names unique ignoring ASCII case.
+//! (see [`validate`]) and save them, atomically with the checks against the
+//! other libraries. The rest are plain functions over the table, which trust
+//! their input: the database itself enforces only unique paths, and names
+//! unique ignoring ASCII case.
 
 mod validate;
 
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::ids::LibraryId;
 use crate::timestamp::Timestamp;
@@ -56,12 +57,19 @@ pub async fn add(
     fields: &LibraryFields,
     now: Timestamp,
 ) -> Result<Library, SaveError> {
-    let all = list(pool).await?;
-    let fields = validate::check(fields, &all, None)
+    // The full check reads the filesystem, which on a NAS can stall, so it
+    // runs before the write lock is taken; only the conflict check repeats
+    // under it.
+    let fields = validate::check(fields, &list(pool).await?, None)
         .await
         .map_err(SaveError::Invalid)?;
 
-    insert(pool, &fields, now).await.map_err(write_error)
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    validate::check_conflicts(&fields, &list(&mut *tx).await?, None).map_err(SaveError::Invalid)?;
+    let library = insert_with(&mut tx, &fields, now).await?;
+    tx.commit().await?;
+
+    Ok(library)
 }
 
 /// Like [`add`], but replaces the fields of library `id`.
@@ -80,43 +88,27 @@ pub async fn edit(
         .await
         .map_err(SaveError::Invalid)?;
 
-    update(pool, id, &fields, now)
-        .await
-        .map_err(write_error)?
-        .ok_or(SaveError::NotFound)
-}
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    validate::check_conflicts(&fields, &list(&mut *tx).await?, Some(id))
+        .map_err(SaveError::Invalid)?;
+    let library = update_with(&mut tx, id, &fields, now)
+        .await?
+        .ok_or(SaveError::NotFound)?;
+    tx.commit().await?;
 
-/// The checks that run before a write make a unique-constraint violation
-/// unlikely, but a concurrent request can still slip in between. It's the
-/// same mistake to the user, so it gets the same message.
-fn write_error(error: sqlx::Error) -> SaveError {
-    let taken = error
-        .as_database_error()
-        .filter(|error| error.is_unique_violation())
-        .map(|error| error.message().to_owned());
-
-    match taken {
-        Some(message) if message.contains("libraries.name") => {
-            let mut fields = FieldErrors::new();
-            fields.add(validate::NAME, "Another library already has this name.");
-            SaveError::Invalid(fields)
-        }
-        Some(message) if message.contains("libraries.path") => {
-            let mut fields = FieldErrors::new();
-            fields.add(validate::PATH, "Another library already has this path.");
-            SaveError::Invalid(fields)
-        }
-        _ => SaveError::Database(error),
-    }
+    Ok(library)
 }
 
 /// Ordered by name, ignoring ASCII case.
-pub async fn list(pool: &SqlitePool) -> Result<Vec<Library>, sqlx::Error> {
+pub async fn list<'c, E>(executor: E) -> Result<Vec<Library>, sqlx::Error>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
     sqlx::query_as(
         "SELECT id, name, path, is_enabled, last_scanned_at, created_at, updated_at \
          FROM libraries ORDER BY name",
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
 }
 
@@ -137,6 +129,14 @@ pub async fn insert(
     fields: &LibraryFields,
     now: Timestamp,
 ) -> Result<Library, sqlx::Error> {
+    insert_with(&mut *pool.acquire().await?, fields, now).await
+}
+
+async fn insert_with(
+    conn: &mut SqliteConnection,
+    fields: &LibraryFields,
+    now: Timestamp,
+) -> Result<Library, sqlx::Error> {
     sqlx::query_as(
         "INSERT INTO libraries (id, name, path, is_enabled, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?5) \
@@ -147,17 +147,25 @@ pub async fn insert(
     .bind(&fields.path)
     .bind(fields.is_enabled)
     .bind(now)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
 }
 
 /// `None` if there's no such library. Fails like [`insert`] on a taken name or
 /// path.
 ///
-/// A new path takes the library's files with it: each keeps its path relative
-/// to the library. If they're the same files (a share mounted somewhere new),
-/// the next scan finds them unchanged and doesn't probe them again; if not, it
-/// probes or sweeps them like any other change.
+/// What a new path does to the library's files depends on how it relates to
+/// the old one:
+///
+/// - Elsewhere entirely (a share mounted somewhere new): the files move with
+///   the library, each keeping its path relative to it. If they're the same
+///   files, the next scan finds them unchanged and doesn't probe them again;
+///   if not, it probes or sweeps them like any other change.
+/// - Inside the old path (the library narrowed): files under the new path are
+///   still where they were; the rest are no longer in the library, and are
+///   deleted.
+/// - Around the old path (the library widened): every file is still where it
+///   was, and in the library.
 pub async fn update(
     pool: &SqlitePool,
     id: LibraryId,
@@ -165,10 +173,22 @@ pub async fn update(
     now: Timestamp,
 ) -> Result<Option<Library>, sqlx::Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let library = update_with(&mut tx, id, fields, now).await?;
+    tx.commit().await?;
 
+    Ok(library)
+}
+
+/// [`update`], in a transaction the caller commits.
+async fn update_with(
+    conn: &mut SqliteConnection,
+    id: LibraryId,
+    fields: &LibraryFields,
+    now: Timestamp,
+) -> Result<Option<Library>, sqlx::Error> {
     let old_path: Option<String> = sqlx::query_scalar("SELECT path FROM libraries WHERE id = ?")
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *conn)
         .await?;
     let Some(old_path) = old_path else {
         return Ok(None);
@@ -184,25 +204,42 @@ pub async fn update(
     .bind(fields.is_enabled)
     .bind(now)
     .bind(id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
 
-    if old_path != fields.path {
+    let new_path = fields.path.as_str();
+    if is_inside(new_path, &old_path) {
+        // `substr` rather than LIKE, whose wildcards a path may contain.
+        sqlx::query(
+            "DELETE FROM media_files \
+             WHERE library_id = ?1 AND substr(path, 1, length(?2) + 1) != ?2 || '/'",
+        )
+        .bind(id)
+        .bind(new_path)
+        .execute(&mut *conn)
+        .await?;
+    } else if new_path != old_path && !is_inside(&old_path, new_path) {
+        // No file's new path can be another's old one: the two trees are
+        // disjoint, and paths are unique.
         sqlx::query(
             "UPDATE media_files SET path = ?1 || substr(path, length(?2) + 1), updated_at = ?3 \
              WHERE library_id = ?4",
         )
-        .bind(&fields.path)
+        .bind(new_path)
         .bind(&old_path)
         .bind(now)
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     }
 
-    tx.commit().await?;
-
     Ok(Some(library))
+}
+
+/// Whether normalized path `path` is strictly below normalized path `dir`.
+fn is_inside(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Deletes the library and, with it, its media files. `false` if there was no
@@ -310,33 +347,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(missing, None);
-    }
-
-    /// What a request that loses a race with another gets: the same field
-    /// error the checks before the write would have given it.
-    #[tokio::test]
-    async fn test_a_name_or_path_taken_at_write_time_is_a_field_error() {
-        let pool = db::open_in_memory().await.unwrap();
-        let now = Timestamp::from_millis(1_000);
-        insert(&pool, &fields("Movies", "/media/movies"), now)
-            .await
-            .unwrap();
-
-        let name = insert(&pool, &fields("movies", "/media/films"), now)
-            .await
-            .unwrap_err();
-        let path = insert(&pool, &fields("Films", "/media/movies"), now)
-            .await
-            .unwrap_err();
-
-        let SaveError::Invalid(name) = write_error(name) else {
-            panic!("expected a field error");
-        };
-        let SaveError::Invalid(path) = write_error(path) else {
-            panic!("expected a field error");
-        };
-        assert!(name.contains(validate::NAME));
-        assert!(path.contains(validate::PATH));
     }
 
     #[tokio::test]
