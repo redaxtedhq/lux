@@ -254,11 +254,13 @@ async fn test_a_hung_ffprobe_is_stopped_and_killed() {
     assert!(started.elapsed() < Duration::from_secs(5));
 
     // `kill_on_drop` must actually have killed it, not left it running.
+    // `kill -0` through `sh`: the builtin is always there, while a `kill`
+    // binary isn't (slim CI images have none).
     let pid = std::fs::read_to_string(&pid_file).unwrap();
     let mut still_running = true;
     for _ in 0..50 {
-        let alive = Command::new("kill")
-            .args(["-0", pid.trim()])
+        let alive = Command::new("sh")
+            .args(["-c", r#"kill -0 "$1""#, "sh", pid.trim()])
             .stderr(Stdio::null())
             .status()
             .unwrap()
