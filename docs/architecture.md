@@ -121,9 +121,8 @@ under its path. The check runs in the same write transaction a scan uses to star
 between. A library still waiting for its turn can be moved (the scan reads its path when the turn comes) or removed
 (the scan skips it).
 
-Known gaps, deliberately left for later: the page can show a stale list if two refreshes answer out of order (M7,
-with live updates); and times are shown with the browser's current UTC offset, which is wrong by an hour for dates on
-the other side of a daylight-saving change (M7, with the formatting preferences). The overlap check sees symbolic
+Known gaps, deliberately left for later: times are shown with the browser's current UTC offset, which is wrong by an
+hour for dates on the other side of a daylight-saving change (M7b, with the formatting preferences). The overlap check sees symbolic
 links, but not bind mounts, nor a link created after the library was saved; and the recheck inside the write's
 transaction compares text only. All of these can make one directory's files appear in two libraries under two
 paths, never move a file from one library to another, since files are identified by path.
@@ -182,12 +181,8 @@ Deferred, with reasons:
 - If recording a scan's end fails five times in a row, it stays `running` in the database until the next start,
   though its job has ended and another can start. The database is failing at that point anyway.
 
-**Events.** Scans publish their milestones (scan started, library scan started and finished, scan finished), and
-audit runs theirs (started, finished), on an in-process event bus, and keep live counts in memory, which the `GET` endpoints overlay on what's stored. Nothing
-outside the server listens to the bus yet: M7 adds `GET /api/events`, which streams these events as SSE along with
-progress ticks drawn from the live counts, plus their contract fixtures and the web app's port. Until then the
-Libraries page polls `GET /api/scans/{id}` once a second while a scan runs, and the Audits page polls
-`GET /api/audit-runs/{id}` while a run does.
+A running scan keeps its live counts in memory, and the `GET` endpoints overlay them on what's stored. Its progress
+reaches the web app over the event stream (see "Events").
 
 ### Audits
 
@@ -241,11 +236,47 @@ the stream tables, and files whose probe failed have none, so they break no audi
 Deferred, with reasons:
 
 - Findings name the file, not the track that broke the rule: the file's page (M8) shows its tracks.
-- Audits are fixed. Thresholds the user can set belong with the preferences (M7), if they're wanted.
-- An audit's page fetches the audit and a page of its findings separately, and checks a response against the
-  audit and page it's showing. Leaving an audit and coming back to the same page before the first visit's
-  responses arrive can still show those: the same findings, read moments earlier. If a run finished in between,
-  reloading shows its results. Once there are server-sent events (M7), the page can refetch when a run finishes.
+- Audits are fixed, thresholds included. Making them settings was considered for M7 and declined: findings mean the
+  same thing everywhere, and nothing has asked for it yet.
+
+An audit's page fetches the audit and a page of its findings separately, and takes a response only if it answers
+its latest request in the current visit (`Main` counts visits), so a late answer from another page of findings, or
+from an earlier visit to the same one, is dropped. It fetches both again when a run completes.
+
+### Events
+
+| Method and path   | Success                               | Errors |
+| ----------------- | ------------------------------------- | ------ |
+| `GET /api/events` | `text/event-stream`, until it's ended |        |
+
+Jobs publish what they do on an in-process bus (`server/src/events.rs`), and `GET /api/events` streams it as
+server-sent events. Each event's `data` is one JSON object with a `type`:
+
+| `type`                  | Fields                                           | When                                                     |
+| ----------------------- | ------------------------------------------------ | -------------------------------------------------------- |
+| `scan_started`          | `scanId`                                         | A scan has been recorded and starts                      |
+| `library_scan_started`  | `scanId`, `libraryScanId`, `libraryId`           | A library's part of it starts                            |
+| `scan_progress`         | `scan`, as `GET /api/scans/{id}` shows it        | Once a second while a scan runs, if anyone is listening  |
+| `library_scan_finished` | `scanId`, `libraryScanId`, `libraryId`, `status` | Recorded, with the library's `lastScannedAt` if complete |
+| `scan_finished`         | `scanId`, `status`                               | Recorded; another job can start                          |
+| `audit_run_started`     | `auditRunId`                                     | A run has been recorded and starts                       |
+| `audit_run_finished`    | `auditRunId`, `status`                           | Recorded, with its findings if it completed              |
+| `resync`                |                                                  | This listener fell behind and missed some events         |
+
+Events are hints: the snapshot endpoints are the record. A page that sees one fetches what it shows again, rather than
+patching its copy; the exception is `scan_progress`, which carries the whole scan so that the Libraries page can show
+it as it is. No `scan_progress` follows a scan's `scan_finished`. A listener more than 256 events behind gets
+`resync`, and the web app fetches everything again, as it does whenever the stream (re)opens: whatever happened while
+it was closed was missed. Pages also ignore news older than what they show (a scan or run is compared by id, and
+otherwise by when it started, since one job runs at a time), so a late answer can't take a finished scan back to
+running.
+
+The stream sends a comment every 15 seconds so that proxies don't close it, and isn't subject to the JSON endpoints'
+30-second timeout. It ends when the server begins to stop, since the server waits for every response to finish
+before it exits. In the browser, `main.js` opens it with `EventSource`, which retries a dropped stream by itself but
+gives up for good when an attempt gets an answer that isn't a stream (a proxy's 502 while the server restarts); then
+`main.js` reopens it, waiting from one second up to 30 between attempts. The shell says when the server can't be
+reached.
 
 ## Web app
 
@@ -261,6 +292,8 @@ Deferred, with reasons:
   it.
 - Times arrive as ISO-8601 strings, are decoded to `Time.Posix`, and are shown in the browser's time zone by
   `Format`.
+- Pages that show what jobs change subscribe to `EventStream`, the ports `main.js` feeds from `GET /api/events`.
+  Nothing polls.
 
 ## Changes from the old app
 
@@ -328,8 +361,11 @@ One branch and pull request per milestone.
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
-| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE |        |
+| M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | M7a    |
 | M8  | The rest of the web app: components, pages, search palette                             |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
+
+M7 ships as two pull requests. M7a: the event stream and live updates on the existing pages. M7b: media files and
+search, history, the dashboard, preferences with the Settings page, and backup.
 
 [^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".
