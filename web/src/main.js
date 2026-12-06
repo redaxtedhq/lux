@@ -63,6 +63,68 @@ customElements.define(
   },
 );
 
+// <lux-copy for="id"> copies the text of the element with that id when the
+// button inside it is clicked, then marks itself `data-copied` (or
+// `data-failed`) for two seconds, which the labels Elm renders follow. Elm
+// can't reach the clipboard. See Page/MediaFile.elm.
+customElements.define(
+  "lux-copy",
+  class extends HTMLElement {
+    connectedCallback() {
+      this.addEventListener("click", this.onClick);
+    }
+
+    disconnectedCallback() {
+      this.removeEventListener("click", this.onClick);
+      clearTimeout(this.timer);
+    }
+
+    onClick = async (event) => {
+      if (!event.target.closest("button")) return;
+      const source = document.getElementById(this.getAttribute("for"));
+      const copied = source ? await copyText(source.textContent) : false;
+      delete this.dataset.copied;
+      delete this.dataset.failed;
+      this.dataset[copied ? "copied" : "failed"] = "";
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        delete this.dataset.copied;
+        delete this.dataset.failed;
+      }, 2000);
+    };
+  },
+);
+
+// The clipboard API exists only on secure origins, and Lūx is often reached
+// over plain HTTP on a home network, so there's the old way as well: select
+// the text in an off-screen <textarea> and ask the browser to copy it.
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Denied: try the old way.
+    }
+  }
+  const focused = document.activeElement;
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+    focused?.focus();
+  }
+}
+
 // The zone, if the browser knows it; otherwise undefined, which is the
 // browser's own.
 function knownZone(zone) {

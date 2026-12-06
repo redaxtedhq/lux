@@ -61,6 +61,7 @@ navigation : List ( Route, String, Icon )
 navigation =
     [ ( Route.Dashboard, "Dashboard", Icon.dashboard )
     , ( Route.Libraries, "Libraries", Icon.libraries )
+    , ( Route.mediaFiles, "Media files", Icon.mediaFiles )
     , ( Route.Audits, "Audits", Icon.audits )
     , ( Route.History, "History", Icon.history )
     , ( Route.Settings, "Settings", Icon.settings )

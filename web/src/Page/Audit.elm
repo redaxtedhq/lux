@@ -12,8 +12,7 @@ import Api.Audit as Audit exposing (Audit, Finding)
 import Api.Event as Event
 import Api.Preferences exposing (Preferences)
 import EventStream
-import Format
-import Html exposing (Html, a, div, li, nav, p, span, text, ul)
+import Html exposing (Html, a, div, li, p, span, text, ul)
 import Html.Attributes exposing (attribute, class)
 import Html.Events exposing (onClick)
 import Remote exposing (Remote(..))
@@ -22,6 +21,7 @@ import Ui.Audit
 import Ui.Button as Button
 import Ui.Icon as Icon
 import Ui.Page
+import Ui.Pagination
 
 
 
@@ -209,7 +209,7 @@ viewFindings : Preferences -> Model -> Audit -> Html Msg
 viewFindings preferences model audit =
     case ( findingCount model audit, model.findings ) of
         ( Nothing, _ ) ->
-            empty "The audits haven't run yet. Run them from the Audits page to check your files."
+            Ui.Page.empty "The audits haven't run yet. Run them from the Audits page to check your files."
 
         ( _, Loading ) ->
             p [ class "text-sm text-gray-500" ] [ text "Loading the files…" ]
@@ -220,12 +220,12 @@ viewFindings preferences model audit =
 
         ( _, Loaded page ) ->
             if page.total == 0 then
-                empty "No files break this audit."
+                Ui.Page.empty "No files break this audit."
 
             else if List.isEmpty page.results then
                 -- Past the end: the list shrank, or the URL was typed.
                 div []
-                    [ empty "There are no files on this page."
+                    [ Ui.Page.empty "There are no files on this page."
                     , pagination preferences model.slug page
                     ]
 
@@ -240,73 +240,27 @@ viewFindings preferences model audit =
                     ]
 
 
-empty : String -> Html msg
-empty message =
-    p [ class "rounded-lg border-2 border-dashed border-gray-300 p-12 text-center text-sm text-gray-500" ]
-        [ text message ]
-
-
 viewFinding : Finding -> Html msg
 viewFinding finding =
     li [ class "py-4" ]
         [ div [ class "flex items-center justify-between gap-x-6" ]
-            [ p [ class "min-w-0 truncate text-sm/6 font-semibold text-gray-900" ] [ text finding.fileName ]
+            [ a
+                [ Route.href (Route.MediaFile finding.mediaFileId)
+                , class "min-w-0 truncate text-sm/6 font-semibold text-gray-900 hover:text-indigo-600 hover:underline"
+                ]
+                [ text finding.fileName ]
             , p [ class "flex-none text-xs text-gray-500" ] [ text finding.libraryName ]
             ]
         , p [ class "mt-1 truncate font-mono text-xs/5 text-gray-500" ] [ text finding.path ]
         ]
 
 
-{-| "Showing 51–100 of 123", with links to the pages either side.
--}
-pagination : Preferences -> String -> Api.Page a -> Html msg
-pagination preferences slug page =
-    let
-        first =
-            (page.page - 1) * page.pageSize + 1
-
-        last =
-            min page.total (page.page * page.pageSize)
-
-        hasNext =
-            page.page * page.pageSize < page.total
-
-        link toPage =
-            a
-                [ Route.href (Route.Audit { slug = slug, page = toPage })
-                , class "inline-flex items-center gap-x-1 rounded-md bg-white px-3 py-2 text-sm font-semibold text-gray-900 shadow-xs ring-1 ring-gray-300 ring-inset hover:bg-gray-50"
-                ]
-    in
-    nav [ attribute "aria-label" "Pages", class "mt-4 flex items-center justify-between" ]
-        [ p [ class "text-sm text-gray-700" ]
-            [ text
-                (if first > last then
-                    Ui.Audit.findingCount preferences (Just page.total) ++ " in all"
-
-                 else
-                    "Showing " ++ Format.count preferences first ++ "–" ++ Format.count preferences last ++ " of " ++ Format.count preferences page.total
-                )
-            ]
-        , div [ class "flex gap-x-3" ]
-            [ if page.page > 1 then
-                link (min (page.page - 1) (lastPage page)) [ Icon.view "size-4" Icon.back, text "Previous" ]
-
-              else
-                text ""
-            , if hasNext then
-                link (page.page + 1) [ text "Next", Icon.view "size-4" Icon.forward ]
-
-              else
-                text ""
-            ]
-        ]
-
-
-{-| The last page with results on it.
--}
-lastPage : Api.Page a -> Int
-lastPage page =
-    max 1 ((page.total + page.pageSize - 1) // page.pageSize)
+pagination : Preferences -> String -> Api.Page Finding -> Html msg
+pagination preferences slug =
+    Ui.Pagination.view preferences
+        { toRoute = \page -> Route.Audit { slug = slug, page = page }
+        , total = Ui.Audit.findingCount preferences << Just
+        }
 
 
 isNotFound : Api.Error -> Bool

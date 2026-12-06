@@ -1,17 +1,21 @@
 module Api.MediaFile exposing
-    ( Id, idToString, idDecoder
+    ( Id, idToString, idFromUrl, idDecoder
     , Summary, VideoSummary, AudioSummary, summaryDecoder
     , MediaFile, Probe, VideoTrack, DolbyVision, AudioTrack, SubtitleTrack, Disposition, Finding, decoder
+    , Filter, noFilter, list, get, report, reportUrl
     )
 
 {-| Media files: what the scans found under the libraries, and what their
 probes say. Every derived value comes with its label (see `Api.Labeled`).
 
-The requests come with the pages that make them.
-
-@docs Id, idToString, idDecoder
+@docs Id, idToString, idFromUrl, idDecoder
 @docs Summary, VideoSummary, AudioSummary, summaryDecoder
 @docs MediaFile, Probe, VideoTrack, DolbyVision, AudioTrack, SubtitleTrack, Disposition, Finding, decoder
+
+
+# Requests
+
+@docs Filter, noFilter, list, get, report, reportUrl
 
 -}
 
@@ -21,9 +25,11 @@ import Api.Severity as Severity exposing (Severity)
 import Iso8601
 import Json.Decode as Decode exposing (Decoder)
 import Time
+import Url.Builder
 
 
-{-| Only ever from the server.
+{-| From the server, or from a URL the server gave a link to (see
+`idFromUrl`).
 -}
 type Id
     = Id String
@@ -32,6 +38,14 @@ type Id
 idToString : Id -> String
 idToString (Id id) =
     id
+
+
+{-| An id from the address bar. It may have been typed or mangled, but the
+server checks every id it's sent, and answers about one it doesn't know.
+-}
+idFromUrl : String -> Id
+idFromUrl =
+    Id
 
 
 idDecoder : Decoder Id
@@ -366,3 +380,87 @@ andLabeled name labelName =
 andMap : Decoder a -> Decoder (a -> b) -> Decoder b
 andMap =
     Decode.map2 (|>)
+
+
+
+-- REQUESTS
+
+
+{-| Which files to list. Blank `text` is no search; with some, the best
+matches come first, and otherwise files are by name.
+-}
+type alias Filter =
+    { text : String
+    , libraryId : Maybe Library.Id
+
+    -- `Just True` for only the files whose last probe failed, `Just False`
+    -- for only the others.
+    , probeFailed : Maybe Bool
+    }
+
+
+noFilter : Filter
+noFilter =
+    { text = "", libraryId = Nothing, probeFailed = Nothing }
+
+
+{-| Page `page` (from 1) of the files the filter lets through, `pageSize` at a
+time.
+-}
+list : Filter -> { page : Int, pageSize : Int } -> (Result Api.Error (Api.Page Summary) -> msg) -> Cmd msg
+list filter { page, pageSize } toMsg =
+    let
+        query =
+            List.filterMap identity
+                [ if String.isEmpty (String.trim filter.text) then
+                    Nothing
+
+                  else
+                    Just (Url.Builder.string "q" filter.text)
+                , Maybe.map (Library.idToString >> Url.Builder.string "libraryId") filter.libraryId
+                , Maybe.map (boolToString >> Url.Builder.string "probeFailed") filter.probeFailed
+                , Just (Url.Builder.int "page" page)
+                , Just (Url.Builder.int "pageSize" pageSize)
+                ]
+    in
+    Api.get (Url.Builder.absolute [ "media-files" ] query)
+        (Api.expectJson toMsg (Api.pageDecoder summaryDecoder))
+
+
+get : Id -> (Result Api.Error MediaFile -> msg) -> Cmd msg
+get id toMsg =
+    Api.get (path id) (Api.expectJson toMsg decoder)
+
+
+{-| The file's last probe's report, as ffprobe wrote it. A file whose last
+probe failed has none: `probe_not_found`.
+-}
+report : Id -> (Result Api.Error String -> msg) -> Cmd msg
+report id toMsg =
+    Api.get (reportPath id) (Api.expectText toMsg)
+
+
+path : Id -> String
+path id =
+    Url.Builder.absolute [ "media-files", idToString id ] []
+
+
+{-| The report's address, to open it in the browser.
+-}
+reportUrl : Id -> String
+reportUrl id =
+    "/api" ++ reportPath id
+
+
+reportPath : Id -> String
+reportPath id =
+    Url.Builder.absolute [ "media-files", idToString id, "ffprobe" ] []
+
+
+boolToString : Bool -> String
+boolToString bool =
+    if bool then
+        "true"
+
+    else
+        "false"

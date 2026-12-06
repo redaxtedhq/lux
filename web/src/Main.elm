@@ -11,6 +11,8 @@ import Json.Decode as Decode exposing (Decoder)
 import Page.Audit
 import Page.Audits
 import Page.Libraries
+import Page.MediaFile
+import Page.MediaFiles
 import Page.Settings
 import Route exposing (Route)
 import Ui.Page
@@ -73,6 +75,8 @@ type Stream
 -}
 type Page
     = Libraries Page.Libraries.Model
+    | MediaFiles Page.MediaFiles.Model
+    | MediaFile Page.MediaFile.Model
     | Audits Page.Audits.Model
     | Audit Page.Audit.Model
     | Settings Page.Settings.Model
@@ -123,6 +127,12 @@ initPage zones visit route =
         Just Route.Libraries ->
             Page.Libraries.init |> wrap Libraries (LibrariesMsg visit)
 
+        Just (Route.MediaFiles query) ->
+            Page.MediaFiles.init query |> wrap MediaFiles (MediaFilesMsg visit)
+
+        Just (Route.MediaFile id) ->
+            Page.MediaFile.init id |> wrap MediaFile (MediaFileMsg visit)
+
         Just Route.Audits ->
             Page.Audits.init |> wrap Audits (AuditsMsg visit)
 
@@ -155,6 +165,8 @@ type Msg
     | StreamUpdated EventStream.Message
       -- With the visit they belong to.
     | LibrariesMsg Int Page.Libraries.Msg
+    | MediaFilesMsg Int Page.MediaFiles.Msg
+    | MediaFileMsg Int Page.MediaFile.Msg
     | AuditsMsg Int Page.Audits.Msg
     | AuditMsg Int Page.Audit.Msg
     | SettingsMsg Int Page.Settings.Msg
@@ -184,6 +196,12 @@ update msg model =
 
                     else
                         enter route model
+
+                ( Just (Route.MediaFiles _), Just (Route.MediaFiles after), MediaFiles page ) ->
+                    -- Another search, filter or page of the files.
+                    Page.MediaFiles.changed after page
+                        |> wrap MediaFiles (MediaFilesMsg model.visits)
+                        |> Tuple.mapFirst (\files -> { model | route = route, page = files })
 
                 _ ->
                     if route == model.route then
@@ -241,6 +259,25 @@ update msg model =
                     |> wrap Libraries (LibrariesMsg visit)
                 )
 
+        ( MediaFilesMsg visit pageMsg, MediaFiles pageModel ) ->
+            if visit /= model.visits then
+                ( model, Cmd.none )
+
+            else
+                let
+                    ( page, cmd, navigation ) =
+                        Page.MediaFiles.update pageMsg pageModel
+                in
+                ( { model | page = MediaFiles page }
+                , Cmd.batch [ Cmd.map (MediaFilesMsg visit) cmd, navigate model.key navigation ]
+                )
+
+        ( MediaFileMsg visit pageMsg, MediaFile pageModel ) ->
+            ifCurrent visit model <|
+                (Page.MediaFile.update pageMsg pageModel
+                    |> wrap MediaFile (MediaFileMsg visit)
+                )
+
         ( AuditsMsg visit pageMsg, Audits pageModel ) ->
             ifCurrent visit model <|
                 (Page.Audits.update pageMsg pageModel
@@ -282,6 +319,12 @@ update msg model =
             -- A response for a page that has since been left.
             ( model, Cmd.none )
 
+        ( MediaFilesMsg _ _, _ ) ->
+            ( model, Cmd.none )
+
+        ( MediaFileMsg _ _, _ ) ->
+            ( model, Cmd.none )
+
         ( AuditsMsg _ _, _ ) ->
             ( model, Cmd.none )
 
@@ -290,6 +333,21 @@ update msg model =
 
         ( SettingsMsg _ _, _ ) ->
             ( model, Cmd.none )
+
+
+{-| Goes where a page asked to.
+-}
+navigate : Navigation.Key -> Maybe Route.Navigation -> Cmd msg
+navigate key navigation =
+    case navigation of
+        Just (Route.Push route) ->
+            Navigation.pushUrl key (Route.toPath route)
+
+        Just (Route.Replace route) ->
+            Navigation.replaceUrl key (Route.toPath route)
+
+        Nothing ->
+            Cmd.none
 
 
 {-| Applies a page's update, if its message is for the current visit.
@@ -322,6 +380,12 @@ subscriptions model =
         , case model.page of
             Libraries _ ->
                 Sub.map (LibrariesMsg model.visits) Page.Libraries.subscriptions
+
+            MediaFiles _ ->
+                Sub.map (MediaFilesMsg model.visits) Page.MediaFiles.subscriptions
+
+            MediaFile _ ->
+                Sub.map (MediaFileMsg model.visits) Page.MediaFile.subscriptions
 
             Audits _ ->
                 Sub.map (AuditsMsg model.visits) Page.Audits.subscriptions
@@ -365,6 +429,13 @@ viewPage model =
         ( Just Route.Libraries, Libraries page ) ->
             ( "Libraries", [ Page.Libraries.view model.preferences page |> Html.map (LibrariesMsg model.visits) ] )
 
+        ( Just (Route.MediaFiles _), MediaFiles page ) ->
+            ( "Media files", [ Page.MediaFiles.view model.preferences page |> Html.map (MediaFilesMsg model.visits) ] )
+
+        ( Just (Route.MediaFile _), MediaFile page ) ->
+            Page.MediaFile.view model.preferences page
+                |> Tuple.mapSecond (\content -> [ Html.map (MediaFileMsg model.visits) content ])
+
         ( Just Route.Dashboard, _ ) ->
             placeholder "Dashboard"
 
@@ -384,6 +455,12 @@ viewPage model =
         ( Just Route.Libraries, _ ) ->
             -- Can't happen: the route and the page change together.
             placeholder "Libraries"
+
+        ( Just (Route.MediaFiles _), _ ) ->
+            placeholder "Media files"
+
+        ( Just (Route.MediaFile _), _ ) ->
+            placeholder "Media file"
 
         ( Just Route.Audits, _ ) ->
             placeholder "Audits"
