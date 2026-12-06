@@ -1,4 +1,4 @@
-module Format exposing (date, dateTime)
+module Format exposing (count, date, dateTime)
 
 {-| Values formatted for display, in the browser's time zone.
 
@@ -29,6 +29,20 @@ dateTime zone time =
         ++ twoDigits (Time.toHour zone time)
         ++ ":"
         ++ twoDigits (Time.toMinute zone time)
+
+
+{-| "1,204"
+-}
+count : Int -> String
+count n =
+    if n < 0 then
+        "-" ++ count (negate n)
+
+    else if n < 1000 then
+        String.fromInt n
+
+    else
+        count (n // 1000) ++ "," ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 n))
 
 
 twoDigits : Int -> String

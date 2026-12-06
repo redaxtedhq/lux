@@ -38,6 +38,33 @@ pub enum ApiError {
     #[error("no library has this id")]
     LibraryNotFound,
 
+    /// Moving or removing a library while it's scanned.
+    #[error("a scan of this library is running; wait for it to finish, or cancel it")]
+    LibraryScanning,
+
+    /// Scanning one library that's disabled.
+    #[error("the library is disabled; enable it first")]
+    LibraryDisabled,
+
+    /// Scanning every enabled library when there are none.
+    #[error("no library is enabled")]
+    NoEnabledLibraries,
+
+    #[error("no scan has this id")]
+    ScanNotFound,
+
+    /// Only one job runs at a time.
+    #[error("another scan is running")]
+    ScanRunning,
+
+    /// Starting a job while the server stops.
+    #[error("the server is shutting down")]
+    ShuttingDown,
+
+    /// Cancelling a scan that has already finished.
+    #[error("the scan has already finished")]
+    ScanFinished,
+
     /// Well-formed values the user should correct.
     #[error("some fields are invalid")]
     ValidationFailed(FieldErrors),
@@ -51,10 +78,18 @@ pub enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
-            Self::RouteNotFound | Self::LibraryNotFound => StatusCode::NOT_FOUND,
+            Self::RouteNotFound | Self::LibraryNotFound | Self::ScanNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            Self::LibraryScanning
+            | Self::LibraryDisabled
+            | Self::NoEnabledLibraries
+            | Self::ScanRunning
+            | Self::ScanFinished => StatusCode::CONFLICT,
             Self::InvalidRequest { status, .. } => *status,
             Self::ValidationFailed(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -65,6 +100,13 @@ impl ApiError {
             Self::MethodNotAllowed(_) => "method_not_allowed",
             Self::InvalidRequest { .. } => "invalid_request",
             Self::LibraryNotFound => "library_not_found",
+            Self::LibraryScanning => "library_scanning",
+            Self::LibraryDisabled => "library_disabled",
+            Self::NoEnabledLibraries => "no_enabled_libraries",
+            Self::ScanNotFound => "scan_not_found",
+            Self::ScanRunning => "scan_running",
+            Self::ScanFinished => "scan_finished",
+            Self::ShuttingDown => "shutting_down",
             Self::ValidationFailed(_) => "validation_failed",
             Self::Internal => "internal",
         }
@@ -109,6 +151,7 @@ impl From<SaveError> for ApiError {
         match error {
             SaveError::NotFound => Self::LibraryNotFound,
             SaveError::Invalid(fields) => Self::ValidationFailed(fields),
+            SaveError::Scanning => Self::LibraryScanning,
             SaveError::Database(error) => error.into(),
         }
     }

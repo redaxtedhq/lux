@@ -20,8 +20,8 @@ elm-stuff/
 .direnv
 /web/.nix-pnpm
 /web/.playwright-browsers
-# Snapshots and screenshots the Playwright MCP server writes
-/web/.playwright-mcp
+# Snapshots and screenshots the Playwright MCP server writes, wherever it starts
+.playwright-mcp/
 result
 
 # SQLite

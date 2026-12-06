@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use lux::http::{ApiError, Health};
-use lux::ids::LibraryId;
 use lux::libraries::{Library, LibraryFields};
+use lux::scans::{FileCounts, LibraryScan, LibraryScanStatus, Scan, ScanStatus, StartScan};
 use lux::timestamp::Timestamp;
 use lux::validation::FieldErrors;
 use serde::Serialize;
@@ -81,7 +81,18 @@ async fn fixtures() -> Vec<Fixture> {
                 is_enabled: true,
             },
         ),
+        response("scan-running", &running_scan()),
+        response("scan-finished", &finished_scan()),
+        response("no-active-scan", &None::<Scan>),
+        request("start-scan-all", &StartScan { library_id: None }),
+        request(
+            "start-scan-library",
+            &StartScan {
+                library_id: Some(id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51")),
+            },
+        ),
         error("error-library-not-found", ApiError::LibraryNotFound).await,
+        error("error-scan-running", ApiError::ScanRunning).await,
         error(
             "error-validation-failed",
             ApiError::ValidationFailed(fields),
@@ -90,7 +101,98 @@ async fn fixtures() -> Vec<Fixture> {
     ]
 }
 
-fn id(text: &str) -> LibraryId {
+/// A scan of every enabled library, partway through: one library done, one
+/// being probed, one waiting.
+fn running_scan() -> Scan {
+    Scan {
+        id: id("01938f2b-0000-7000-8000-000000000001"),
+        library_id: None,
+        status: ScanStatus::Running,
+        is_cancelling: false,
+        error: None,
+        started_at: Timestamp::from_millis(1_765_012_300_000),
+        finished_at: None,
+        libraries: vec![
+            LibraryScan {
+                id: id("01938f2b-0000-7000-8000-000000000011"),
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a50"),
+                library_name: "Anime".into(),
+                status: LibraryScanStatus::Completed,
+                error: None,
+                started_at: Some(Timestamp::from_millis(1_765_012_300_010)),
+                finished_at: Some(Timestamp::from_millis(1_765_012_345_678)),
+                files: FileCounts {
+                    found: 1204,
+                    unchanged: 1190,
+                    to_probe: Some(14),
+                    probed: 13,
+                    failed: 1,
+                    removed: 2,
+                },
+            },
+            LibraryScan {
+                id: id("01938f2b-0000-7000-8000-000000000012"),
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a51"),
+                library_name: "Movies".into(),
+                status: LibraryScanStatus::Running,
+                error: None,
+                started_at: Some(Timestamp::from_millis(1_765_012_345_700)),
+                finished_at: None,
+                files: FileCounts {
+                    found: 812,
+                    unchanged: 790,
+                    to_probe: Some(22),
+                    probed: 5,
+                    failed: 0,
+                    removed: 0,
+                },
+            },
+            LibraryScan {
+                id: id("01938f2b-0000-7000-8000-000000000013"),
+                library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52"),
+                library_name: "TV shows".into(),
+                status: LibraryScanStatus::Pending,
+                error: None,
+                started_at: None,
+                finished_at: None,
+                files: FileCounts::default(),
+            },
+        ],
+    }
+}
+
+/// A scan of one library, whose share wasn't mounted.
+fn finished_scan() -> Scan {
+    Scan {
+        id: id("01938f2b-0000-7000-8000-000000000002"),
+        library_id: Some(id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52")),
+        status: ScanStatus::Completed,
+        is_cancelling: false,
+        error: None,
+        started_at: Timestamp::from_millis(1_765_012_400_000),
+        finished_at: Some(Timestamp::from_millis(1_765_012_400_500)),
+        libraries: vec![LibraryScan {
+            id: id("01938f2b-0000-7000-8000-000000000021"),
+            library_id: id("01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52"),
+            library_name: "TV shows".into(),
+            status: LibraryScanStatus::Failed,
+            error: Some(
+                "its directory has no media files, but 3 are stored from earlier scans. \
+                 Is the share mounted? Nothing was removed"
+                    .into(),
+            ),
+            started_at: Some(Timestamp::from_millis(1_765_012_400_001)),
+            finished_at: Some(Timestamp::from_millis(1_765_012_400_499)),
+            files: FileCounts {
+                to_probe: Some(0),
+                ..FileCounts::default()
+            },
+        }],
+    }
+}
+
+/// Any typed id.
+fn id<T: std::str::FromStr<Err = uuid::Error>>(text: &str) -> T {
     text.parse().expect("fixture ids are valid")
 }
 

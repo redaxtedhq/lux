@@ -69,7 +69,10 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
   "Couldn't save the library: ". `fields` is `null` except on `validation_failed`.
 - Statuses: `422 validation_failed` for values the user should correct, with `fields` mapping each field (by its
   JSON name) to a sentence shown next to its input; `invalid_request` (400, 415 or 422) for a request the web app
-  should never send; `404 <thing>_not_found`, `404 route_not_found`, `405 method_not_allowed`, `500 internal`.
+  should never send; `409` for a request the server's current state rules out, such as `scan_running`;
+  `404 <thing>_not_found`, `404 route_not_found`, `405 method_not_allowed`, `500 internal`.
+- Work that runs in the background (a scan) is started with a `POST` that answers `202` with the job as it starts,
+  and followed with a `GET` of it.
 - Validation happens only on the server. The web app submits what was typed and shows the server's messages.
 - Request bodies reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
@@ -81,14 +84,14 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 
 ## Endpoints
 
-| Method and path              | Success                               | Errors                                   |
-| ---------------------------- | ------------------------------------- | ---------------------------------------- |
-| `GET /api/health`            | `{ version, commit, ffprobeVersion }` |                                          |
-| `GET /api/libraries`         | `Library[]`, ordered by name          |                                          |
-| `POST /api/libraries`        | 201 `Library`, `Location`             | `validation_failed`                      |
-| `GET /api/libraries/{id}`    | `Library`                             | `library_not_found`                      |
-| `PUT /api/libraries/{id}`    | `Library`                             | `library_not_found`, `validation_failed` |
-| `DELETE /api/libraries/{id}` | 204                                   | `library_not_found`                      |
+| Method and path              | Success                               | Errors                                                       |
+| ---------------------------- | ------------------------------------- | ------------------------------------------------------------ |
+| `GET /api/health`            | `{ version, commit, ffprobeVersion }` |                                                              |
+| `GET /api/libraries`         | `Library[]`, ordered by name          |                                                              |
+| `POST /api/libraries`        | 201 `Library`, `Location`             | `validation_failed`                                          |
+| `GET /api/libraries/{id}`    | `Library`                             | `library_not_found`                                          |
+| `PUT /api/libraries/{id}`    | `Library`                             | `library_not_found`, `validation_failed`, `library_scanning` |
+| `DELETE /api/libraries/{id}` | 204                                   | `library_not_found`, `library_scanning`                      |
 
 A `Library` is `{ id, name, path, isEnabled, lastScannedAt, createdAt, updatedAt }`. `POST` and `PUT` take
 `{ name, path, isEnabled }`, all required; `PUT` replaces them. The server trims the name and normalizes the path
@@ -106,10 +109,83 @@ conflict. Removing a library removes its media files from the database; nothing 
 elsewhere takes the library's files with it (a share mounted somewhere new); a path inside the old one drops the
 files outside it; a path around the old one keeps every file as it is (see `libraries::update`).
 
-Known gaps, deliberately left for later: paths are compared as text, so a symlink to another library's directory
-isn't seen as an overlap (M5, with the walker); the page can show a stale list if two refreshes answer out of order
-(M7, with live updates); and times are shown with the browser's current UTC offset, which is wrong by an hour for
-dates on the other side of a daylight-saving change (M7, with the formatting preferences).
+When the directory is checked (the library is added, moved or enabled), it's also compared with the other
+libraries' directories with symbolic links resolved, so `/media/films`, a link to `/mnt/disk1/movies`, can't be
+added next to a library at `/mnt/disk1/movies`. Libraries whose directory can't be resolved (a share that isn't
+mounted) are skipped.
+
+While a library's part of a scan is running, it can be renamed, enabled or disabled (which affects scans started
+later), but moving or removing it answers `409 library_scanning`: the scan is walking its directory and saving files
+under its path. The check runs in the same write transaction a scan uses to start a library, so neither can slip in
+between. A library still waiting for its turn can be moved (the scan reads its path when the turn comes) or removed
+(the scan skips it).
+
+Known gaps, deliberately left for later: the page can show a stale list if two refreshes answer out of order (M7,
+with live updates); and times are shown with the browser's current UTC offset, which is wrong by an hour for dates on
+the other side of a daylight-saving change (M7, with the formatting preferences). The overlap check sees symbolic
+links, but not bind mounts, nor a link created after the library was saved; and the recheck inside the write's
+transaction compares text only. All of these can make one directory's files appear in two libraries under two
+paths, never move a file from one library to another, since files are identified by path.
+
+### Scans
+
+| Method and path               | Success                | Errors                                                                          |
+| ----------------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+| `POST /api/scans`             | 202 `Scan`, `Location` | `scan_running`, `library_not_found`, `library_disabled`, `no_enabled_libraries` |
+| `GET /api/scans/active`       | `Scan` or `null`       |                                                                                 |
+| `GET /api/scans/{id}`         | `Scan`                 | `scan_not_found`                                                                |
+| `POST /api/scans/{id}/cancel` | 202 `Scan`             | `scan_not_found`, `scan_finished`                                               |
+
+`POST /api/scans` takes `{ libraryId }`: one enabled library, or `null` for every enabled one. A `Scan` is
+`{ id, libraryId, status, isCancelling, error, startedAt, finishedAt, libraries }`, where `status` is `running`,
+`completed` (every library's part ran, even if some failed), `cancelled` or `failed` (the scan itself couldn't go
+on: a database error, or the server stopped). `libraries` has a library scan per library, in the order they run
+(by name): `{ libraryId, libraryName, status, error, startedAt, finishedAt, files }`, with `status` one of
+`pending`, `running`, `completed`, `cancelled`, `failed`, and `files` the counts `{ found, unchanged, toProbe,
+probed, failed, removed }` (`toProbe` is `null` until the walk has finished). While a scan runs, its counts are live.
+`error`s are clauses that follow "Couldn't finish the scan: " and "Couldn't scan Movies: ".
+
+A library scan:
+
+1. Walks the library's directory for `.mkv` and `.mp4` files (ignoring case), in a blocking thread. It skips hidden
+   entries (names starting with `.`: trash folders, and the `._` files macOS leaves on shares) and **doesn't follow
+   symbolic links**, to files or directories, below the library's directory: a link can lead into another library,
+   outside every library, or around in a loop, and the same file could be found under two paths. The library's
+   directory itself may be a link. Paths that aren't valid UTF-8 are skipped and logged.
+2. Compares what it found with the library's stored files. A file with the same size, mtime and parser version is
+   unchanged, and only marked seen (in batches). New files, changed ones, ones probed under older parsing rules and
+   ones whose last probe failed are probed, `LUX_PROBE_CONCURRENCY` (default 4) at a time, and each outcome is saved
+   as it arrives.
+3. Completes, and in one transaction sweeps the library's files it didn't find and sets the library's
+   `lastScannedAt`. It fails instead, sweeping nothing, if its directory can't be read, if part of it couldn't be read
+   (an unreadable subdirectory's files weren't found, but aren't gone), or if it found no files while some are stored
+   (an unmounted share). A failed library scan doesn't stop the scan; the next library's runs.
+
+Cancelling stops the walk at its next entry (or abandons it, if a stalled share has it blocked), stops spawning
+probes, and drops the running ones, which kills their ffprobe. Nothing is swept and `lastScannedAt` doesn't change.
+A cancel that arrives after the last file has been handled is too late, and the library scan completes: its walk
+was complete, so the sweep is still right. SIGTERM cancels the running scan at once, refuses new ones
+(`503 shutting_down`), and waits up to five seconds for the scan to record that it was cancelled; blocking work left
+over (a walk stuck on a dead share) gets one more second before the process exits anyway. Scans still `running` at
+startup (the process was killed) are marked failed, never resumed. That happens after the port is bound, so a second
+copy started by mistake on the same port exits without touching the first one's scan.
+
+Deferred, with reasons:
+
+- Nothing stops two servers on different ports from sharing one database. The second would mark the first one's
+  scan failed, and each would run its own jobs. Lūx is one container on one NAS; an exclusive lock on the database
+  for the process's lifetime is the fix if that ever changes.
+- A walk abandoned on a stalled share keeps its blocking thread until the share answers. Repeated cancelled scans of
+  the same dead share can pile these up, up to tokio's blocking-thread limit; the next scan of a dead share would
+  wait for a thread. Rare enough on a NAS to wait for a real case.
+- If recording a scan's end fails five times in a row, it stays `running` in the database until the next start,
+  though its job has ended and another can start. The database is failing at that point anyway.
+
+**Events.** Scans publish their milestones (scan started, library scan started and finished, scan finished) on an
+in-process event bus, and keep live counts in memory, which the `GET` endpoints overlay on what's stored. Nothing
+outside the server listens to the bus yet: M7 adds `GET /api/events`, which streams these events as SSE along with
+progress ticks drawn from the live counts, plus their contract fixtures and the web app's port. Until then the
+Libraries page polls `GET /api/scans/{id}` once a second while a scan runs.
 
 ## Web app
 
@@ -130,7 +206,14 @@ dates on the other side of a daylight-saving change (M7, with the formatting pre
 
 Deliberate differences, so a comparison between the two doesn't flag them as bugs:
 
-- Scans are manual only, and can target one library. Audits run on demand, not after every scan.
+- Scans are manual only, and can target one library. Audits run on demand, not after every scan. A scan can be
+  cancelled, and a crash no longer leaves one `running` forever.
+- `.MKV` and `.MP4` count as media files, as well as `.mkv` and `.mp4`. Hidden files and directories are skipped
+  (the old app probed macOS's `._` files, which always fail).
+- A file whose probe failed is probed again on every scan, rather than only once it changes: the failure may have been
+  a share that was slow to wake. Unchanged files are still never probed again.
+- A library whose directory is missing or partly unreadable, or empty while files are stored from it, fails its part
+  of the scan, with the reason, and keeps its files. The old app swept after a walk that found nothing.
 - Probe failures are stored with their reason (exit code, stderr excerpt), not just logged.
 - A zero bitrate is stored as unknown, so files without bitrate metadata no longer count as "low quality".
 - The DTS:X audit works. The old query matched the exact string `DTS-X`, which ffprobe never reports.
@@ -171,10 +254,10 @@ One branch and pull request per milestone.
 | M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
 | M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
 | M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
-| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              |        |
+| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            |        |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE |        |
 | M8  | The rest of the web app: components, pages, search palette                             |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
-[^m5]: Includes deciding what editing or removing a library does while a scan of it is running.
+[^m5]: Includes deciding what editing or removing a library does while a scan of it is running: see "Endpoints".

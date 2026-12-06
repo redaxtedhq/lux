@@ -1,12 +1,12 @@
 module Api.Library exposing
-    ( Library, Id, idToString, decoder
+    ( Library, Id, idToString, idDecoder, decoder
     , Fields, encodeFields
     , list, create, update, delete
     )
 
 {-| Libraries: the directories the user wants scanned.
 
-@docs Library, Id, idToString, decoder
+@docs Library, Id, idToString, idDecoder, decoder
 @docs Fields, encodeFields
 @docs list, create, update, delete
 
@@ -42,10 +42,15 @@ idToString (Id id) =
     id
 
 
+idDecoder : Decoder Id
+idDecoder =
+    Decode.map Id Decode.string
+
+
 decoder : Decoder Library
 decoder =
     Decode.map7 Library
-        (Decode.field "id" (Decode.map Id Decode.string))
+        (Decode.field "id" idDecoder)
         (Decode.field "name" Decode.string)
         (Decode.field "path" Decode.string)
         (Decode.field "isEnabled" Decode.bool)

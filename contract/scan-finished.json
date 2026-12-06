@@ -1,0 +1,28 @@
+{
+  "error": null,
+  "finishedAt": "2025-12-06T09:13:20.500Z",
+  "id": "01938f2b-0000-7000-8000-000000000002",
+  "isCancelling": false,
+  "libraries": [
+    {
+      "error": "its directory has no media files, but 3 are stored from earlier scans. Is the share mounted? Nothing was removed",
+      "files": {
+        "failed": 0,
+        "found": 0,
+        "probed": 0,
+        "removed": 0,
+        "toProbe": 0,
+        "unchanged": 0
+      },
+      "finishedAt": "2025-12-06T09:13:20.499Z",
+      "id": "01938f2b-0000-7000-8000-000000000021",
+      "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+      "libraryName": "TV shows",
+      "startedAt": "2025-12-06T09:13:20.001Z",
+      "status": "failed"
+    }
+  ],
+  "libraryId": "01938f2a-6c40-7d1e-9b6a-3f0c2d8e4a52",
+  "startedAt": "2025-12-06T09:13:20.000Z",
+  "status": "completed"
+}

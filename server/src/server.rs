@@ -2,6 +2,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use tokio::net::TcpListener;
 
@@ -9,7 +10,13 @@ use crate::config::Config;
 use crate::db::{self, DbError};
 use crate::probe::{Ffprobe, FfprobeUnavailable};
 use crate::state::AppState;
-use crate::{COMMIT, VERSION, http};
+use crate::timestamp::Timestamp;
+use crate::{COMMIT, VERSION, http, scans};
+
+/// How long a running scan gets to stop and record that it was cancelled.
+/// `docker stop` waits ten seconds before SIGKILL, and the HTTP connections
+/// need some of that too.
+const SCAN_STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// Why the server couldn't start or stopped unexpectedly. Each message says what
 /// to do about it.
@@ -29,6 +36,9 @@ pub enum StartupError {
         #[source]
         source: io::Error,
     },
+
+    #[error("could not mark interrupted scans as failed: {0}")]
+    Interrupted(#[source] sqlx::Error),
 
     #[error("server stopped unexpectedly: {0}")]
     Serve(#[source] io::Error),
@@ -53,6 +63,20 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
             source,
         })?;
 
+    // Scans that were running when the process last stopped are over, and
+    // aren't resumed: scans only ever start because the user asked. After
+    // binding, so a second copy started by mistake on the same port stops
+    // before it can mark the first one's scan failed.
+    let interrupted = scans::mark_interrupted(&db, Timestamp::now())
+        .await
+        .map_err(StartupError::Interrupted)?;
+    if interrupted > 0 {
+        tracing::warn!(
+            scans = interrupted,
+            "marked scans interrupted by the last stop as failed"
+        );
+    }
+
     tracing::info!(
         version = VERSION,
         commit = COMMIT,
@@ -60,10 +84,22 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         config.listen_addr
     );
 
-    axum::serve(listener, http::router(AppState::new(db.clone(), ffprobe)))
-        .with_graceful_shutdown(shutdown_signal())
+    let state = AppState::new(db.clone(), ffprobe, config.probe_concurrency);
+    let jobs = state.jobs.clone();
+
+    let stopping = jobs.clone();
+    axum::serve(listener, http::router(state))
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // At once, rather than once requests have drained: ffprobe
+            // stops, and no new scan starts.
+            stopping.begin_shutdown();
+        })
         .await
         .map_err(StartupError::Serve)?;
+
+    // Waits for the scan to record that it was cancelled.
+    jobs.shutdown(SCAN_STOP_GRACE).await;
 
     // Checkpoints the WAL into the database file and runs `PRAGMA optimize`.
     db.close().await;

@@ -1,10 +1,16 @@
 //! Libraries: the directories the user wants scanned.
 //!
-//! [`add`] and [`edit`] are what the API calls: they check the user's fields
-//! (see [`validate`]) and save them, atomically with the checks against the
-//! other libraries. The rest are plain functions over the table, which trust
-//! their input: the database itself enforces only unique paths, and names
-//! unique ignoring ASCII case.
+//! [`add`], [`edit`] and [`remove`] are what the API calls: they check the
+//! user's fields (see [`validate`]) and save them, atomically with the checks
+//! against the other libraries and against a running scan. The rest are plain
+//! functions over the table, which trust their input: the database itself
+//! enforces only unique paths, and names unique ignoring ASCII case.
+//!
+//! While a library is being scanned, it can be renamed, and enabled or
+//! disabled (which matters to scans started later), but not moved or removed:
+//! the scan is walking its directory and saving files under its path. A
+//! library whose turn in a scan hasn't come yet can be: the scan reads its
+//! path when the turn comes, and skips it if it's gone.
 
 mod validate;
 
@@ -45,6 +51,9 @@ pub enum SaveError {
 
     #[error("some fields are invalid")]
     Invalid(FieldErrors),
+
+    #[error("a scan of this library is running; wait for it to finish, or cancel it")]
+    Scanning,
 
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -89,8 +98,14 @@ pub async fn edit(
         .map_err(SaveError::Invalid)?;
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    validate::check_conflicts(&fields, &list(&mut *tx).await?, Some(id))
-        .map_err(SaveError::Invalid)?;
+    let all = list(&mut *tx).await?;
+    validate::check_conflicts(&fields, &all, Some(id)).map_err(SaveError::Invalid)?;
+    let moves = all
+        .iter()
+        .any(|library| library.id == id && library.path != fields.path);
+    if moves && is_being_scanned(&mut tx, id).await? {
+        return Err(SaveError::Scanning);
+    }
     let library = update_with(&mut tx, id, &fields, now)
         .await?
         .ok_or(SaveError::NotFound)?;
@@ -242,12 +257,45 @@ fn is_inside(path: &str, dir: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Deletes the library and its media files, unless it's being scanned.
+pub async fn remove(pool: &SqlitePool, id: LibraryId) -> Result<(), SaveError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if is_being_scanned(&mut tx, id).await? {
+        return Err(SaveError::Scanning);
+    }
+    let deleted = delete_with(&mut tx, id).await?;
+    tx.commit().await?;
+
+    if deleted {
+        Ok(())
+    } else {
+        Err(SaveError::NotFound)
+    }
+}
+
+/// Whether one of the library's scans is running. A scan marks it running, in
+/// a transaction that reads its path, before walking it (see
+/// [`crate::scans::begin_library`]), so checking this in a write transaction
+/// can't miss one about to start.
+async fn is_being_scanned(conn: &mut SqliteConnection, id: LibraryId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM library_scans WHERE library_id = ? AND status = 'running')",
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
 /// Deletes the library and, with it, its media files. `false` if there was no
 /// such library.
 pub async fn delete(pool: &SqlitePool, id: LibraryId) -> Result<bool, sqlx::Error> {
+    delete_with(&mut *pool.acquire().await?, id).await
+}
+
+async fn delete_with(conn: &mut SqliteConnection, id: LibraryId) -> Result<bool, sqlx::Error> {
     let result = sqlx::query("DELETE FROM libraries WHERE id = ?")
         .bind(id)
-        .execute(pool)
+        .execute(conn)
         .await?;
 
     Ok(result.rows_affected() > 0)
@@ -347,6 +395,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(missing, None);
+    }
+
+    /// A running scan walks the library's directory and saves files under its
+    /// path, so those stay put until it ends. The rest can change.
+    #[tokio::test]
+    async fn test_a_library_being_scanned_cant_move_or_be_removed() {
+        use crate::ids::ScanId;
+        use crate::scans::{self, Ending, FileCounts, ScanStatus, Target};
+
+        let pool = db::open_in_memory().await.unwrap();
+        let now = Timestamp::from_millis(1_000);
+        let disabled = |name: &str, path: &str| LibraryFields {
+            is_enabled: false,
+            ..fields(name, path)
+        };
+        let movies = insert(&pool, &fields("Movies", "/media/movies"), now)
+            .await
+            .unwrap();
+        let plan = scans::create(&pool, ScanId::generate(), Target::Library(movies.id), now)
+            .await
+            .unwrap();
+
+        // Waiting for its turn: free to move.
+        edit(&pool, movies.id, &disabled("Movies", "/media/films"), now)
+            .await
+            .unwrap();
+
+        scans::begin_library(&pool, plan.library_scans[0], now)
+            .await
+            .unwrap();
+
+        let moved = edit(&pool, movies.id, &disabled("Movies", "/media/movies"), now).await;
+        assert!(matches!(moved, Err(SaveError::Scanning)), "{moved:?}");
+        let removed = remove(&pool, movies.id).await;
+        assert!(matches!(removed, Err(SaveError::Scanning)), "{removed:?}");
+        let renamed = edit(&pool, movies.id, &disabled("Films", "/media/films"), now)
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "Films");
+        assert_eq!(renamed.path, "/media/films");
+
+        scans::finish_library(
+            &pool,
+            plan.library_scans[0],
+            movies.id,
+            Ending::Cancelled,
+            FileCounts::default(),
+            now,
+        )
+        .await
+        .unwrap();
+        scans::finish(&pool, plan.id, ScanStatus::Cancelled, None, now)
+            .await
+            .unwrap();
+
+        remove(&pool, movies.id).await.unwrap();
+        let again = remove(&pool, movies.id).await;
+        assert!(matches!(again, Err(SaveError::NotFound)), "{again:?}");
     }
 
     #[tokio::test]

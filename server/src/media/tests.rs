@@ -65,6 +65,20 @@ fn probed(output: &ProbeOutput, at: i64) -> Probed<'_> {
     }
 }
 
+/// [`sweep_unseen`] in a transaction of its own.
+async fn sweep_in_tx(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+    scan_id: LibraryScanId,
+    found: u64,
+) -> Result<Sweep, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let sweep = sweep_unseen(&mut tx, library_id, scan_id, found).await?;
+    tx.commit().await?;
+
+    Ok(sweep)
+}
+
 async fn count(pool: &SqlitePool, table: &str, id: MediaFileId) -> i64 {
     let sql = match table {
         "probes" => "SELECT COUNT(*) FROM probes WHERE media_file_id = ?",
@@ -350,7 +364,7 @@ async fn test_sweeping_deletes_only_the_librarys_unseen_files() {
         .await
         .unwrap();
 
-    let sweep = sweep_unseen(&pool, movies, scan, 2).await.unwrap();
+    let sweep = sweep_in_tx(&pool, movies, scan, 2).await.unwrap();
 
     assert_eq!(sweep, Sweep::Swept(1));
     let mut movies_left: Vec<String> = known_files(&pool, movies)
@@ -384,7 +398,7 @@ async fn test_a_walk_that_found_nothing_never_sweeps_stored_files() {
             .unwrap();
     }
 
-    let sweep = sweep_unseen(&pool, movies, LibraryScanId::generate(), 0)
+    let sweep = sweep_in_tx(&pool, movies, LibraryScanId::generate(), 0)
         .await
         .unwrap();
 
@@ -393,7 +407,7 @@ async fn test_a_walk_that_found_nothing_never_sweeps_stored_files() {
 
     // An empty library that's still empty is fine.
     let empty = library(&pool, "Empty").await;
-    let sweep = sweep_unseen(&pool, empty, LibraryScanId::generate(), 0)
+    let sweep = sweep_in_tx(&pool, empty, LibraryScanId::generate(), 0)
         .await
         .unwrap();
     assert_eq!(sweep, Sweep::Swept(0));
@@ -416,7 +430,7 @@ async fn test_a_file_seen_by_the_scan_is_kept_even_if_the_clock_went_backwards()
         .await
         .unwrap();
 
-    let sweep = sweep_unseen(&pool, movies, scan, 1).await.unwrap();
+    let sweep = sweep_in_tx(&pool, movies, scan, 1).await.unwrap();
 
     assert_eq!(sweep, Sweep::Swept(0));
     assert_eq!(known_files(&pool, movies).await.unwrap().len(), 1);

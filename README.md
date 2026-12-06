@@ -33,6 +33,7 @@ Environment variables, read at startup. Invalid values stop the server with a me
 | `LUX_DATABASE_PATH`      | `lux.db`        | The SQLite database, created if missing. Keep it on a local disk, not a share. |
 | `LUX_FFPROBE_PATH`       | `ffprobe`       | The ffprobe binary, or a command on `PATH`. Checked at startup.                |
 | `LUX_PROBE_TIMEOUT_SECS` | `60`            | How long probing one file may take before it's stopped and recorded as failed. |
+| `LUX_PROBE_CONCURRENCY`  | `4`             | How many files a scan probes at once, from 1 to 32.                            |
 
 [filter]: https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html
 

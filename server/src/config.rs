@@ -22,6 +22,11 @@ const DEFAULT_DATABASE: &str = "lux.db";
 /// disk. The slack is for a NAS spinning a sleeping disk back up.
 const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// ffprobe reads only a file's headers, so a few at once keep a scan moving
+/// without making a NAS's disks seek back and forth between files.
+const DEFAULT_PROBE_CONCURRENCY: usize = 4;
+const MAX_PROBE_CONCURRENCY: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// `LUX_HOST` and `LUX_PORT`. Containers need `LUX_HOST=0.0.0.0`.
@@ -36,6 +41,8 @@ pub struct Config {
     /// `LUX_PROBE_TIMEOUT_SECS`: how long one file's probe may take before it's
     /// stopped and recorded as failed.
     pub probe_timeout: Duration,
+    /// `LUX_PROBE_CONCURRENCY`: how many files a scan probes at once.
+    pub probe_concurrency: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -97,12 +104,27 @@ impl Config {
                     .ok_or_else(|| "expected a whole number of seconds, at least 1".into())
             })?;
 
+        let probe_concurrency = vars.parse(
+            "LUX_PROBE_CONCURRENCY",
+            DEFAULT_PROBE_CONCURRENCY,
+            |value| {
+                value
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MAX_PROBE_CONCURRENCY).contains(n))
+                    .ok_or_else(|| {
+                        format!("expected a whole number from 1 to {MAX_PROBE_CONCURRENCY}")
+                    })
+            },
+        )?;
+
         Ok(Self {
             listen_addr: SocketAddr::new(host, port),
             log_filter,
             database_path,
             ffprobe_path,
             probe_timeout,
+            probe_concurrency,
         })
     }
 }
@@ -153,6 +175,7 @@ mod tests {
         assert_eq!(config.database_path, PathBuf::from("lux.db"));
         assert_eq!(config.ffprobe_path, PathBuf::from("ffprobe"));
         assert_eq!(config.probe_timeout, Duration::from_secs(60));
+        assert_eq!(config.probe_concurrency, 4);
     }
 
     #[test]
@@ -164,6 +187,7 @@ mod tests {
             ("LUX_DATABASE_PATH", "/data/lux.db"),
             ("LUX_FFPROBE_PATH", "/usr/lib/jellyfin-ffmpeg/ffprobe"),
             ("LUX_PROBE_TIMEOUT_SECS", "120"),
+            ("LUX_PROBE_CONCURRENCY", "2"),
         ])
         .unwrap();
 
@@ -175,6 +199,7 @@ mod tests {
             PathBuf::from("/usr/lib/jellyfin-ffmpeg/ffprobe")
         );
         assert_eq!(config.probe_timeout, Duration::from_secs(120));
+        assert_eq!(config.probe_concurrency, 2);
     }
 
     #[test]
@@ -195,6 +220,8 @@ mod tests {
             ("LUX_LOG", "lux=loud", ""),
             ("LUX_PROBE_TIMEOUT_SECS", "0", "at least 1"),
             ("LUX_PROBE_TIMEOUT_SECS", "1m", "seconds"),
+            ("LUX_PROBE_CONCURRENCY", "0", "from 1 to 32"),
+            ("LUX_PROBE_CONCURRENCY", "64", "from 1 to 32"),
         ] {
             let message = config_from(&[(var, value)]).unwrap_err().to_string();
 

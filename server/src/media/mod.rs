@@ -185,19 +185,20 @@ pub async fn mark_seen(
 /// one, an unseen file may simply not have been reached. And it won't delete
 /// anything after a walk that found nothing, when files are stored: see
 /// [`Sweep::Skipped`].
+///
+/// Run it in a transaction, so the count and the delete see the same files;
+/// the scan's runs it in the one that records the library scan completed.
 pub async fn sweep_unseen(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     library_id: LibraryId,
     scan_id: LibraryScanId,
     found: u64,
 ) -> Result<Sweep, sqlx::Error> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-
     if found == 0 {
         let stored: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM media_files WHERE library_id = ?")
                 .bind(library_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await?;
 
         if stored > 0 {
@@ -211,10 +212,8 @@ pub async fn sweep_unseen(
         sqlx::query("DELETE FROM media_files WHERE library_id = ? AND last_seen_scan_id IS NOT ?")
             .bind(library_id)
             .bind(scan_id)
-            .execute(&mut *tx)
+            .execute(conn)
             .await?;
-
-    tx.commit().await?;
 
     Ok(Sweep::Swept(result.rows_affected()))
 }
