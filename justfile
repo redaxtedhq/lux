@@ -7,6 +7,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 oxfmt := "web/node_modules/.bin/oxfmt"
 oxlint := "web/node_modules/.bin/oxlint"
+tsc := "web/node_modules/.bin/tsc"
 elm_dirs := "web/src web/tests web/review/src"
 
 # List all recipes
@@ -73,9 +74,10 @@ check: check-server check-web
 check-server:
     cargo check --all-targets
 
-# Type-check the web app
+# Type-check the web app: the Elm, and the TypeScript (both projects)
 check-web:
     cd web && elm make src/Main.elm --output=/dev/null
+    {{ tsc }} --build web
 
 # Lint everything; warnings fail
 lint: lint-server lint-web
@@ -84,7 +86,7 @@ lint: lint-server lint-web
 lint-server:
     cargo clippy --all-targets -- -D warnings
 
-# Lint the web app, plus the JS, JSON, CSS and Markdown repo-wide
+# Lint the web app, plus the TypeScript, JSON, CSS and Markdown repo-wide
 lint-web:
     cd web && elm-review
     {{ oxlint }} --deny-warnings .
@@ -108,7 +110,7 @@ fmt-check: fmt-check-server fmt-check-web
 fmt-check-server:
     cargo fmt --check
 
-# Check the web app's formatting, plus the JS, JSON, CSS and Markdown repo-wide
+# Check the web app's formatting, plus the TypeScript, JSON, CSS and Markdown repo-wide
 fmt-check-web:
     elm-format --validate {{ elm_dirs }}
     {{ oxfmt }} --check .

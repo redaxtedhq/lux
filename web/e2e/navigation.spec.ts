@@ -1,6 +1,6 @@
-import { expect, test } from "./lux.js";
+import { expect, test } from "./lux.ts";
 
-const pages = [
+const pages: [name: string, path: string][] = [
   ["Dashboard", "/"],
   ["Libraries", "/libraries"],
   ["Media files", "/media"],

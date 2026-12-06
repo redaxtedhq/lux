@@ -1,6 +1,6 @@
 port module EventStream exposing (Message(..), listen)
 
-{-| The server's event stream (`GET /api/events`), which `main.js` keeps open
+{-| The server's event stream (`GET /api/events`), which `main.ts` keeps open
 and reopens when it drops.
 
 A page that shows something a job changes listens, and fetches what it shows

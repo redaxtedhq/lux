@@ -1,4 +1,6 @@
-import { expect, test } from "./lux.js";
+import type { Locator, Page } from "@playwright/test";
+
+import { expect, test } from "./lux.ts";
 
 test.beforeEach(async ({ page, lux }) => {
   await lux.addLibrary("Movies", {
@@ -12,11 +14,11 @@ test.beforeEach(async ({ page, lux }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
 });
 
-function palette(page) {
+function palette(page: Page): Locator {
   return page.getByRole("dialog", { name: "Search media files" });
 }
 
-function searchBox(page) {
+function searchBox(page: Page): Locator {
   return palette(page).getByRole("combobox", { name: "Search media files" });
 }
 

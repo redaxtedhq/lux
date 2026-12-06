@@ -81,7 +81,7 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
   as running after it has finished, because the page fetches again on the news that it finished. It answered a
   request for a run's state, made just after the run finished, with the answer to an identical one made just
   before; API answers, errors included, carry `Cache-Control: no-store`, which stopped that. And it merges a
-  request with an identical one still on its way, whatever the caching headers say; `main.js` gives every request
+  request with an identical one still on its way, whatever the caching headers say; `main.ts` gives every request
   a different `x-lux-request` header, which stops that.
 - **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
   response, request body and error the API has, with fixed data, through the same types and code the handlers use,
@@ -299,9 +299,9 @@ Deferred, with reasons:
 
 The stream sends a comment every 15 seconds so that proxies don't close it, and isn't subject to the JSON endpoints'
 30-second timeout. It ends when the server begins to stop, since the server waits for every response to finish
-before it exits. In the browser, `main.js` opens it with `EventSource`, which retries a dropped stream by itself but
+before it exits. In the browser, `main.ts` opens it with `EventSource`, which retries a dropped stream by itself but
 gives up for good when an attempt gets an answer that isn't a stream (a proxy's 502 while the server restarts); then
-`main.js` reopens it, waiting from one second up to 30 between attempts. The shell says when the server can't be
+`main.ts` reopens it, waiting from one second up to 30 between attempts. The shell says when the server can't be
 reached.
 
 ### Media files
@@ -369,7 +369,7 @@ under the most severe one. `recentlyProbed` is the ten files probed last, as sum
 `null` for the browser's. One row, which `PUT` replaces whole. The server checks the zone's shape only (`Area/City`
 in letters, digits and `_+-`); the browser does the formatting, and shows a zone it doesn't know in its own.
 
-The web app formats times in the browser, with `Intl`, through the `<lux-time>` element in `main.js`: it knows
+The web app formats times in the browser, with `Intl`, through the `<lux-time>` element in `main.ts`: it knows
 each zone's rules, so a July date shows summer time in December. (Elm's `Time.here` is today's offset, which was
 an hour off for dates across a daylight-saving change.) Each time's full form and zone are in its tooltip.
 
@@ -378,8 +378,8 @@ numbered and only the latest one's answer is taken, and the startup read is drop
 older answer can't replace newer preferences. The form can't be changed while a save is on its way.
 
 `<lux-time>`'s output (each format, summer and winter dates, midnight, an unknown zone) and the order in which `Main`
-takes preference answers are covered by the end-to-end tests (`web/e2e/settings.spec.js`), not by unit tests: the
-web app has no JavaScript test runner, and `Main` needs a `Browser.Navigation.Key`, which Elm tests can't make.
+takes preference answers are covered by the end-to-end tests (`web/e2e/settings.spec.ts`), not by unit tests: the
+web app has no TypeScript test runner, and `Main` needs a `Browser.Navigation.Key`, which Elm tests can't make.
 
 ### Backup
 
@@ -411,13 +411,13 @@ date.
 - After a write succeeds, the page fetches its data again rather than patching its copy, so it shows what the
   server saved.
 - Shared view code lives in `Ui.*`. Modals are `Ui.Dialog`: rendering it opens a native modal `<dialog>` (through
-  the `<lux-modal>` custom element in `main.js`, since Elm can't call `showModal()`), and Escape or Cancel closes
+  the `<lux-modal>` custom element in `main.ts`, since Elm can't call `showModal()`), and Escape or Cancel closes
   it.
 - Times arrive as ISO-8601 strings and are decoded to `Time.Posix`. `Format` shows them through `<lux-time>`
   (see "Preferences"), and groups numbers, the way the preferences say. `Main` loads the preferences at start and
   uses the defaults until they arrive; the Settings page loads its own copy, so it can't save the defaults over
   them, and `Main` saves them.
-- Pages that show what jobs change subscribe to `EventStream`, the ports `main.js` feeds from `GET /api/events`.
+- Pages that show what jobs change subscribe to `EventStream`, the ports `main.ts` feeds from `GET /api/events`.
   Nothing polls.
 - A page that changes the URL itself (the media files list, the search palette) returns a `Route.Navigation` from its
   `update`, `Push` or `Replace`, and `Main`, which holds the navigation key, goes there. `Main` hands the new URL
@@ -443,7 +443,7 @@ date.
 - **A file's page** (`/media/{id}`) shows its summary, the audits it breaks (as of the last completed run, from
   `GET /api/audits`, or without a date if that can't be fetched), each video track, the audio and subtitle tracks as tables, and ffprobe's report. The report
   is fetched only when it's opened, and shown as ffprobe wrote it; "Open as JSON" opens the endpoint in a tab, and
-  Copy goes through `<lux-copy>` in `main.js`, which falls back to `execCommand("copy")` where
+  Copy goes through `<lux-copy>` in `main.ts`, which falls back to `execCommand("copy")` where
   `navigator.clipboard` doesn't exist: on plain HTTP, which is how a NAS is often reached. An unknown or malformed
   id is "File not found".
 - Both fetch again when a library's part of a scan or a scan finishes (files are probed and removed), and the
@@ -451,7 +451,7 @@ date.
   as each library's part finishes.
 - **Audit findings link to their files**, and a file's page links its library to the list, filtered to it.
 - **The search palette** (`SearchPalette`) opens over any page with ⌘K (Ctrl K elsewhere), `/` outside a text
-  field, or the sidebar's Search button. `main.js` catches the keys, so the browser doesn't act on them too, and
+  field, or the sidebar's Search button. `main.ts` catches the keys, so the browser doesn't act on them too, and
   ignores them while a modal is open. It searches `GET /api/media-files?q=` 200 ms after the last keystroke, shows
   eight results with their library and main video and audio, and links to the list for the rest. The arrow keys
   choose a result (stopping at the ends; none of the keys while an input method is composing), Enter opens it,
@@ -479,7 +479,7 @@ date.
 
 `<lux-copy>` (with `navigator.clipboard` and without it, as on plain HTTP), the shortcut listener, the palette's
 focus handling, and `Main`'s parts (closing the palette on a URL change, handing the list its new URL) are covered
-by the end-to-end tests (`web/e2e/media-files.spec.js`, `search.spec.js`), for the same reasons.
+by the end-to-end tests (`web/e2e/media-files.spec.ts`, `search.spec.ts`), for the same reasons.
 
 Deferred, with reasons:
 
@@ -502,7 +502,7 @@ Deferred, with reasons:
 
 The end-to-end tests are Playwright's, run against the release binary (`just test-e2e` builds it), so they cover
 the embedded assets and the server's real HTTP as well as the browser-only parts (the custom elements, the ports,
-`Main`). Each test starts its own server (`web/e2e/lux.js`) on a free port (`LUX_PORT=0`; the log line says which),
+`Main`). Each test starts its own server (`web/e2e/lux.ts`) on a free port (`LUX_PORT=0`; the log line says which),
 with a temporary database, libraries in a temporary directory, and a stand-in ffprobe that answers with the
 server's ffprobe fixtures: a file's content names the fixture, or says `broken`, and a file marked `gated` isn't
 probed until the test opens the gate, so a test can watch a scan while it runs instead of racing it. Tests set up

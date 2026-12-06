@@ -13,6 +13,7 @@
 !/web/.npmrc
 !/web/elm.json
 !/web/index.html
-!/web/vite.config.js
+!/web/vite.config.ts
+!/web/tsconfig*.json
 !/web/public/
 !/web/src/

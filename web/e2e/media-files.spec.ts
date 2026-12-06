@@ -1,4 +1,6 @@
-import { expect, test } from "./lux.js";
+import type { Locator, Page } from "@playwright/test";
+
+import { expect, test } from "./lux.ts";
 
 test.beforeEach(async ({ lux }) => {
   await lux.addLibrary("Movies", {
@@ -11,7 +13,7 @@ test.beforeEach(async ({ lux }) => {
   await lux.scan();
 });
 
-function names(page) {
+function names(page: Page): Locator {
   return page.getByRole("table").getByRole("link");
 }
 

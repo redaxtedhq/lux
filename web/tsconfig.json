@@ -1,0 +1,10 @@
+{
+  // Type-checking only: `just check-web` runs `tsc --build`. Vite and Playwright
+  // compile the TypeScript themselves, so nothing is emitted. Two projects, so
+  // each sees only its own environment's globals:
+  // - tsconfig.app.json: the web app (src/), which runs in the browser;
+  // - tsconfig.node.json: the end-to-end tests and the config files, which run
+  //   in Node (and hand code to the page, so they see the DOM's types too).
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+}

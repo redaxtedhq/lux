@@ -10,7 +10,7 @@ opens it, typing searches, the arrow keys choose a file and Enter opens its
 page. It's `GET /api/media-files?q=`, the same search as the media files page,
 whose full results it links to.
 
-`main.js` listens for the shortcuts, since only it can keep the browser from
+`main.ts` listens for the shortcuts, since only it can keep the browser from
 taking them (Ctrl K focuses the address bar in some browsers). `Main` hosts
 the palette, goes where it asks, and closes it whenever the URL changes, which
 covers a click on one of its links.
@@ -104,7 +104,7 @@ pageSize =
     8
 
 
-{-| The keyboard shortcut, from `main.js`.
+{-| The keyboard shortcut, from `main.ts`.
 -}
 port searchShortcutPressed : (() -> msg) -> Sub msg
 

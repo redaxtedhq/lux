@@ -1,8 +1,8 @@
-import { expect, test } from "./lux.js";
+import { expect, test } from "./lux.ts";
 
 // WebKit merges a request with an identical one still on its way, so a page
 // fetching again because something has just changed could get the answer from
-// before. main.js numbers each request to keep them apart.
+// before. main.ts numbers each request to keep them apart.
 test("identical requests made at once each reach the server", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
