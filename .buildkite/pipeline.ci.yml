@@ -27,3 +27,18 @@ steps:
       automatic:
         - exit_status: -1
           limit: 2
+
+  - label: ":playwright: End-to-end"
+    command: .buildkite/scripts/e2e.sh
+    image: "${CI_E2E_IMAGE}"
+    artifact_paths:
+      - "playwright-report/**/*"
+      - "test-results/**/*"
+    cache:
+      name: e2e
+      paths: [".ci-cache/e2e"]
+      size: 20g
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 2

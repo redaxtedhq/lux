@@ -38,6 +38,11 @@ ensure_image server.Dockerfile server
 export CI_SERVER_IMAGE="$image"
 ensure_image web.Dockerfile web
 export CI_WEB_IMAGE="$image"
+# The browsers in the image must be the ones web/package.json's Playwright
+# expects, so its version is part of the tag.
+playwright="$(sed -n 's/.*"@playwright\/test": "\([0-9][^"]*\)".*/\1/p' web/package.json)"
+ensure_image e2e.Dockerfile e2e "PLAYWRIGHT_VERSION=${playwright:?no exact @playwright/test version in web/package.json}"
+export CI_E2E_IMAGE="$image"
 
 echo "--- :pipeline: Uploading CI steps"
 buildkite-agent pipeline upload .buildkite/pipeline.ci.yml
