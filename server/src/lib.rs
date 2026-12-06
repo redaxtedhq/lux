@@ -7,6 +7,7 @@ pub mod config;
 pub mod http;
 pub mod probe;
 pub mod server;
+pub mod state;
 pub mod telemetry;
 
 /// The release version, read from `/VERSION` at build time.

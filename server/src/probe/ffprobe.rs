@@ -90,6 +90,16 @@ impl Ffprobe {
         })
     }
 
+    /// A handle that skips the startup check, for tests that never probe.
+    #[cfg(test)]
+    pub(crate) fn unchecked(version: &str) -> Self {
+        Self {
+            program: PathBuf::from("ffprobe"),
+            timeout: Duration::from_secs(1),
+            version: version.to_owned(),
+        }
+    }
+
     /// e.g. `"9.0.2"`, or a distribution's `"6.1.1-3ubuntu5"`.
     pub fn version(&self) -> &str {
         &self.version

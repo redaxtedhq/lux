@@ -5,6 +5,8 @@
 //! default nobody asked for.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use tracing_subscriber::EnvFilter;
 
@@ -13,6 +15,11 @@ pub const DEFAULT_LOG_FILTER: &str = "warn,lux=info";
 
 const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 8040;
+const DEFAULT_FFPROBE: &str = "ffprobe";
+
+/// ffprobe reads a file's headers, which takes well under a second on a local
+/// disk. The slack is for a NAS spinning a sleeping disk back up.
+const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -20,6 +27,11 @@ pub struct Config {
     pub listen_addr: SocketAddr,
     /// `LUX_LOG`, in `tracing` filter syntax, e.g. `lux=debug,tower_http=debug`.
     pub log_filter: String,
+    /// `LUX_FFPROBE_PATH`: the ffprobe binary, or a command name found on `PATH`.
+    pub ffprobe_path: PathBuf,
+    /// `LUX_PROBE_TIMEOUT_SECS`: how long one file's probe may take before it's
+    /// stopped and recorded as failed.
+    pub probe_timeout: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -38,49 +50,68 @@ impl Config {
     /// Builds a config from any variable source, so tests don't touch the
     /// process environment. Empty values count as unset.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let read = |var: &'static str| {
-            lookup(var)
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-                .map(|value| (var, value))
-        };
+        let vars = Vars(&lookup);
 
-        let host = match read("LUX_HOST") {
-            None => DEFAULT_HOST,
-            Some((var, value)) => value.parse().map_err(|_| ConfigError {
-                var,
-                value,
-                reason: "expected an IP address, such as 127.0.0.1 or 0.0.0.0".into(),
-            })?,
-        };
+        let host = vars.parse("LUX_HOST", DEFAULT_HOST, |value| {
+            value
+                .parse()
+                .map_err(|_| "expected an IP address, such as 127.0.0.1 or 0.0.0.0".into())
+        })?;
 
-        let port = match read("LUX_PORT") {
-            None => DEFAULT_PORT,
-            Some((var, value)) => value.parse().map_err(|_| ConfigError {
-                var,
-                value,
-                reason: "expected a port number between 0 and 65535".into(),
-            })?,
-        };
+        let port = vars.parse("LUX_PORT", DEFAULT_PORT, |value| {
+            value
+                .parse()
+                .map_err(|_| "expected a port number between 0 and 65535".into())
+        })?;
 
-        let log_filter = match read("LUX_LOG") {
-            None => DEFAULT_LOG_FILTER.to_owned(),
-            Some((var, value)) => match EnvFilter::try_new(&value) {
-                Ok(_) => value,
-                Err(error) => {
-                    return Err(ConfigError {
-                        var,
-                        value,
-                        reason: error.to_string(),
-                    });
-                }
-            },
-        };
+        let log_filter = vars.parse("LUX_LOG", DEFAULT_LOG_FILTER.to_owned(), |value| {
+            EnvFilter::try_new(value)
+                .map(|_| value.to_owned())
+                .map_err(|error| error.to_string())
+        })?;
+
+        let ffprobe_path = vars.parse("LUX_FFPROBE_PATH", DEFAULT_FFPROBE.into(), |value| {
+            Ok(PathBuf::from(value))
+        })?;
+
+        let probe_timeout =
+            vars.parse("LUX_PROBE_TIMEOUT_SECS", DEFAULT_PROBE_TIMEOUT, |value| {
+                value
+                    .parse()
+                    .ok()
+                    .filter(|&secs| secs > 0)
+                    .map(Duration::from_secs)
+                    .ok_or_else(|| "expected a whole number of seconds, at least 1".into())
+            })?;
 
         Ok(Self {
             listen_addr: SocketAddr::new(host, port),
             log_filter,
+            ffprobe_path,
+            probe_timeout,
         })
+    }
+}
+
+/// Reads variables through a lookup function. Values are trimmed, and empty
+/// ones count as unset.
+struct Vars<'a, F>(&'a F);
+
+impl<F: Fn(&str) -> Option<String>> Vars<'_, F> {
+    fn parse<T>(
+        &self,
+        var: &'static str,
+        default: T,
+        parse: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Result<T, ConfigError> {
+        let Some(value) = (self.0)(var)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(default);
+        };
+
+        parse(&value).map_err(|reason| ConfigError { var, value, reason })
     }
 }
 
@@ -105,6 +136,8 @@ mod tests {
 
         assert_eq!(config.listen_addr, "127.0.0.1:8040".parse().unwrap());
         assert_eq!(config.log_filter, DEFAULT_LOG_FILTER);
+        assert_eq!(config.ffprobe_path, PathBuf::from("ffprobe"));
+        assert_eq!(config.probe_timeout, Duration::from_secs(60));
     }
 
     #[test]
@@ -113,11 +146,18 @@ mod tests {
             ("LUX_HOST", "0.0.0.0"),
             ("LUX_PORT", " 9000 "),
             ("LUX_LOG", "lux=debug"),
+            ("LUX_FFPROBE_PATH", "/usr/lib/jellyfin-ffmpeg/ffprobe"),
+            ("LUX_PROBE_TIMEOUT_SECS", "120"),
         ])
         .unwrap();
 
         assert_eq!(config.listen_addr, "0.0.0.0:9000".parse().unwrap());
         assert_eq!(config.log_filter, "lux=debug");
+        assert_eq!(
+            config.ffprobe_path,
+            PathBuf::from("/usr/lib/jellyfin-ffmpeg/ffprobe")
+        );
+        assert_eq!(config.probe_timeout, Duration::from_secs(120));
     }
 
     #[test]
@@ -136,6 +176,8 @@ mod tests {
             ("LUX_PORT", "80800", "port number"),
             ("LUX_PORT", "http", "port number"),
             ("LUX_LOG", "lux=loud", ""),
+            ("LUX_PROBE_TIMEOUT_SECS", "0", "at least 1"),
+            ("LUX_PROBE_TIMEOUT_SECS", "1m", "seconds"),
         ] {
             let message = config_from(&[(var, value)]).unwrap_err().to_string();
 
