@@ -16,6 +16,7 @@ pub const DEFAULT_LOG_FILTER: &str = "warn,lux=info";
 const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 8040;
 const DEFAULT_FFPROBE: &str = "ffprobe";
+const DEFAULT_DATABASE: &str = "lux.db";
 
 /// ffprobe reads a file's headers, which takes well under a second on a local
 /// disk. The slack is for a NAS spinning a sleeping disk back up.
@@ -27,6 +28,9 @@ pub struct Config {
     pub listen_addr: SocketAddr,
     /// `LUX_LOG`, in `tracing` filter syntax, e.g. `lux=debug,tower_http=debug`.
     pub log_filter: String,
+    /// `LUX_DATABASE_PATH`: the SQLite database file, created if missing. Its
+    /// directory also gets the `-wal` and `-shm` files SQLite keeps beside it.
+    pub database_path: PathBuf,
     /// `LUX_FFPROBE_PATH`: the ffprobe binary, or a command name found on `PATH`.
     pub ffprobe_path: PathBuf,
     /// `LUX_PROBE_TIMEOUT_SECS`: how long one file's probe may take before it's
@@ -75,6 +79,10 @@ impl Config {
                 .map_err(|error| error.to_string())
         })?;
 
+        let database_path = vars.parse("LUX_DATABASE_PATH", DEFAULT_DATABASE.into(), |value| {
+            Ok(PathBuf::from(value))
+        })?;
+
         let ffprobe_path = vars.parse("LUX_FFPROBE_PATH", DEFAULT_FFPROBE.into(), |value| {
             Ok(PathBuf::from(value))
         })?;
@@ -92,6 +100,7 @@ impl Config {
         Ok(Self {
             listen_addr: SocketAddr::new(host, port),
             log_filter,
+            database_path,
             ffprobe_path,
             probe_timeout,
         })
@@ -141,6 +150,7 @@ mod tests {
 
         assert_eq!(config.listen_addr, "127.0.0.1:8040".parse().unwrap());
         assert_eq!(config.log_filter, DEFAULT_LOG_FILTER);
+        assert_eq!(config.database_path, PathBuf::from("lux.db"));
         assert_eq!(config.ffprobe_path, PathBuf::from("ffprobe"));
         assert_eq!(config.probe_timeout, Duration::from_secs(60));
     }
@@ -151,6 +161,7 @@ mod tests {
             ("LUX_HOST", "0.0.0.0"),
             ("LUX_PORT", " 9000 "),
             ("LUX_LOG", "lux=debug"),
+            ("LUX_DATABASE_PATH", "/data/lux.db"),
             ("LUX_FFPROBE_PATH", "/usr/lib/jellyfin-ffmpeg/ffprobe"),
             ("LUX_PROBE_TIMEOUT_SECS", "120"),
         ])
@@ -158,6 +169,7 @@ mod tests {
 
         assert_eq!(config.listen_addr, "0.0.0.0:9000".parse().unwrap());
         assert_eq!(config.log_filter, "lux=debug");
+        assert_eq!(config.database_path, PathBuf::from("/data/lux.db"));
         assert_eq!(
             config.ffprobe_path,
             PathBuf::from("/usr/lib/jellyfin-ffmpeg/ffprobe")

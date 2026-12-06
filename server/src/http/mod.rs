@@ -120,8 +120,8 @@ mod tests {
 
     use super::*;
 
-    fn app() -> Router {
-        router(AppState::for_tests())
+    async fn app() -> Router {
+        router(AppState::for_tests().await)
     }
 
     async fn send(app: Router, request: Request<Body>) -> Response {
@@ -140,7 +140,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_health_reports_the_build() {
-        let response = send(app(), get("/api/health")).await;
+        let response = send(app().await, get("/api/health")).await;
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
@@ -155,7 +155,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_every_response_carries_a_request_id() {
-        let response = send(app(), get("/api/health")).await;
+        let response = send(app().await, get("/api/health")).await;
 
         let id = response.headers().get("x-request-id").unwrap();
 
@@ -171,7 +171,7 @@ mod tests {
             HeaderValue::from_static("forged id=1 level=ERROR"),
         );
 
-        let response = send(app(), request).await;
+        let response = send(app().await, request).await;
 
         assert_ne!(
             response.headers()["x-request-id"],
@@ -182,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn test_unknown_api_routes_are_json_404s() {
         for uri in ["/api", "/api/", "/api/nope", "/api/health/extra"] {
-            let response = send(app(), get(uri)).await;
+            let response = send(app().await, get(uri)).await;
 
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
             assert_eq!(

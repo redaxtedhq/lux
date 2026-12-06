@@ -28,6 +28,8 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
 
 - `server/src/`: the Rust crate (`lux`). `http/` holds routing, middleware, error responses and asset serving;
   `probe/` runs ffprobe and parses its report (`PARSER_VERSION` must be bumped when parsing rules change).
+- `server/migrations/`: SQL migrations, embedded and applied at startup. The first one documents the schema's
+  conventions (STRICT tables, UUIDv7 ids, epoch-millisecond timestamps).
 - `server/tests/`: integration tests. `fixtures/ffprobe/` holds real ffprobe reports; `snapshots/` holds `insta`
   snapshots, reviewed with `cargo insta review`.
 - `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm`, `Ui/` (shared view code).

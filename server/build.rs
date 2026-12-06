@@ -1,4 +1,5 @@
-//! Stamps the binary with its release version and the commit it was built from.
+//! Stamps the binary with its release version and the commit it was built from,
+//! and rebuilds it when a migration changes.
 //!
 //! Both end up in `/api/health` and in the web app's sidebar, which is what you
 //! read when someone asks "which build is running on the NAS?".
@@ -8,6 +9,9 @@ use std::process::Command;
 use std::{env, fs};
 
 fn main() {
+    // `sqlx::migrate!` embeds these, so a new or changed migration rebuilds.
+    println!("cargo:rerun-if-changed=migrations");
+
     let version_file = Path::new("../VERSION");
     println!("cargo:rerun-if-changed={}", version_file.display());
     let version = fs::read_to_string(version_file)

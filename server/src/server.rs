@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
+use crate::db::{self, DbError};
 use crate::probe::{Ffprobe, FfprobeUnavailable};
 use crate::state::AppState;
 use crate::{COMMIT, VERSION, http};
@@ -16,6 +17,9 @@ use crate::{COMMIT, VERSION, http};
 pub enum StartupError {
     #[error(transparent)]
     Ffprobe(#[from] FfprobeUnavailable),
+
+    #[error(transparent)]
+    Database(#[from] DbError),
 
     #[error(
         "could not listen on {addr}: {source}. Is another process using the port? Set LUX_PORT to change it"
@@ -39,6 +43,9 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         "found ffprobe"
     );
 
+    let db = db::open(&config.database_path).await?;
+    tracing::info!(path = %config.database_path.display(), "opened the database");
+
     let listener = TcpListener::bind(config.listen_addr)
         .await
         .map_err(|source| StartupError::Bind {
@@ -53,11 +60,13 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         config.listen_addr
     );
 
-    axum::serve(listener, http::router(AppState::new(ffprobe)))
+    axum::serve(listener, http::router(AppState::new(db.clone(), ffprobe)))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(StartupError::Serve)?;
 
+    // Checkpoints the WAL into the database file and runs `PRAGMA optimize`.
+    db.close().await;
     tracing::info!("shutdown complete");
 
     Ok(())

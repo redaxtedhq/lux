@@ -4,11 +4,16 @@
 //! in SQLite, and serves a JSON API plus the web app that reads it.
 
 pub mod config;
+pub mod db;
 pub mod http;
+pub mod ids;
+pub mod libraries;
+pub mod media;
 pub mod probe;
 pub mod server;
 pub mod state;
 pub mod telemetry;
+pub mod timestamp;
 
 /// The release version, read from `/VERSION` at build time.
 pub const VERSION: &str = env!("LUX_VERSION");

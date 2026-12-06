@@ -72,8 +72,7 @@ pub struct DolbyVision {
     pub has_base_layer: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HdrFormat {
     DolbyVision,
     Hdr10,
@@ -122,14 +121,15 @@ pub enum AudioFormat {
 }
 
 /// Object-based audio carried on top of a regular track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImmersiveAudio {
     DolbyAtmos,
     DtsX,
 }
 
 /// A speaker layout, derived from ffprobe's layout name or channel count.
+/// Serialized by [`ChannelLayout::as_str`], so a [`ChannelLayout::Channels`]
+/// needs its count sent alongside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelLayout {
     Mono,
@@ -273,17 +273,62 @@ impl AudioFormat {
     }
 }
 
-impl Serialize for Container {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+impl HdrFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DolbyVision => "dolby_vision",
+            Self::Hdr10 => "hdr10",
+            Self::Hlg => "hlg",
+            Self::Sdr => "sdr",
+        }
     }
 }
 
-impl Serialize for AudioFormat {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+impl ImmersiveAudio {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DolbyAtmos => "dolby_atmos",
+            Self::DtsX => "dts_x",
+        }
     }
 }
+
+impl ChannelLayout {
+    /// `"other"` for [`ChannelLayout::Channels`]: the count is stored on its
+    /// own.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Stereo => "stereo",
+            Self::Surround30 => "surround_30",
+            Self::Surround51 => "surround_51",
+            Self::Surround71 => "surround_71",
+            Self::Surround91 => "surround_91",
+            Self::Channels(_) => "other",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Enums go on the wire (and into the database) as their `as_str`, so there's
+/// one spelling of each value.
+macro_rules! serialize_as_str {
+    ($($name:ty),*) => {$(
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    )*};
+}
+
+serialize_as_str!(
+    Container,
+    AudioFormat,
+    HdrFormat,
+    ImmersiveAudio,
+    ChannelLayout
+);
 
 impl fmt::Display for Container {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
