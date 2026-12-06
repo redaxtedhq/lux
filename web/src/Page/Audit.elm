@@ -34,7 +34,7 @@ type alias Model =
 init : { slug : String, page : Int } -> ( Model, Cmd Msg )
 init { slug, page } =
     ( { slug = slug, page = page, audit = Loading, findings = Loading }
-    , Cmd.batch [ Audit.get slug GotAudit, Audit.findings slug page (GotFindings page) ]
+    , Cmd.batch [ Audit.get slug (GotAudit slug), Audit.findings slug page (GotFindings slug page) ]
     )
 
 
@@ -43,7 +43,7 @@ init { slug, page } =
 goTo : Int -> Model -> ( Model, Cmd Msg )
 goTo page model =
     ( { model | page = page, findings = Loading }
-    , Audit.findings model.slug page (GotFindings page)
+    , Audit.findings model.slug page (GotFindings model.slug page)
     )
 
 
@@ -51,20 +51,27 @@ goTo page model =
 -- UPDATE
 
 
+{-| Responses carry the slug and page they're for: one can arrive after the
+user has moved on to another audit, or another page.
+-}
 type Msg
-    = GotAudit (Result Api.Error Audit)
-    | GotFindings Int (Result Api.Error (Api.Page Finding))
+    = GotAudit String (Result Api.Error Audit)
+    | GotFindings String Int (Result Api.Error (Api.Page Finding))
     | ReloadClicked
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        GotAudit result ->
-            ( { model | audit = Remote.fromResult result }, Cmd.none )
+        GotAudit slug result ->
+            if slug == model.slug then
+                ( { model | audit = Remote.fromResult result }, Cmd.none )
 
-        GotFindings page result ->
-            if page == model.page then
+            else
+                ( model, Cmd.none )
+
+        GotFindings slug page result ->
+            if slug == model.slug && page == model.page then
                 ( { model | findings = Remote.fromResult result }, Cmd.none )
 
             else
@@ -110,7 +117,7 @@ view model =
                     [ Ui.Page.header { title = audit.name, description = Just audit.description, actions = [] } ]
                 , div [ class "mt-4 flex items-center gap-x-3 text-sm text-gray-500" ]
                     [ Ui.Audit.severity audit.severity
-                    , span [] [ text (Ui.Audit.findingCount audit.findingCount) ]
+                    , span [] [ text (Ui.Audit.findingCount (findingCount model audit)) ]
                     ]
                 , div [ class "mt-8" ] [ viewFindings model audit ]
                 ]
@@ -123,9 +130,31 @@ backLink =
         [ Icon.view "size-4" Icon.back, text "Audits" ]
 
 
+{-| How many files break the audit. The two requests read the database at
+different moments, a run may have completed in between, and the findings are
+asked for second: once they're here, their total is the latest word.
+-}
+findingCount : Model -> Audit -> Maybe Int
+findingCount model audit =
+    case ( audit.findingCount, model.findings ) of
+        ( Nothing, Loaded page ) ->
+            if page.total == 0 then
+                -- Most likely still never run.
+                Nothing
+
+            else
+                Just page.total
+
+        ( Just _, Loaded page ) ->
+            Just page.total
+
+        _ ->
+            audit.findingCount
+
+
 viewFindings : Model -> Audit -> Html Msg
 viewFindings model audit =
-    case ( audit.findingCount, model.findings ) of
+    case ( findingCount model audit, model.findings ) of
         ( Nothing, _ ) ->
             empty "The audits haven't run yet. Run them from the Audits page to check your files."
 

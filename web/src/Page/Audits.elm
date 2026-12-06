@@ -31,6 +31,10 @@ import Ui.Page
 type alias Model =
     { overview : Remote Overview
 
+    -- Counts the requests for the overview. A response is taken only if it
+    -- answers the latest, so an older one can't undo a newer one.
+    , overviewRequest : Int
+
     -- The run being followed: one in progress, or one that failed and
     -- hasn't been dismissed.
     , run : Maybe Run
@@ -44,12 +48,27 @@ type alias Model =
 init : ( Model, Cmd Msg )
 init =
     ( { overview = Loading
+      , overviewRequest = 0
       , run = Nothing
       , isStarting = False
       , runProblem = Nothing
       }
-    , Cmd.batch [ Audit.overview GotOverview, Audit.activeRun GotActiveRun ]
+      -- The overview comes once the answer about a run in progress is in.
+      -- Asked for at the same time, the two could straddle a run's end: the
+      -- old counts, and no run to follow to the new ones.
+    , Audit.activeRun GotActiveRun
     )
+
+
+{-| Asks for the overview, superseding any request still on its way.
+-}
+fetchOverview : Model -> ( Model, Cmd Msg )
+fetchOverview model =
+    let
+        number =
+            model.overviewRequest + 1
+    in
+    ( { model | overviewRequest = number }, Audit.overview (GotOverview number) )
 
 
 {-| Asks after the run in progress every second. Server-sent events replace
@@ -69,7 +88,7 @@ subscriptions model =
 
 
 type Msg
-    = GotOverview (Result Api.Error Overview)
+    = GotOverview Int (Result Api.Error Overview)
     | ReloadClicked
     | GotActiveRun (Result Api.Error (Maybe Run))
     | RunClicked
@@ -82,31 +101,31 @@ type Msg
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        GotOverview (Ok overview) ->
-            ( { model | overview = Loaded overview }, Cmd.none )
+        GotOverview number result ->
+            if number == model.overviewRequest then
+                ( { model | overview = Remote.fromResult result }, Cmd.none )
 
-        GotOverview (Err error) ->
-            ( { model | overview = Failed error }, Cmd.none )
+            else
+                ( model, Cmd.none )
 
         ReloadClicked ->
-            ( { model | overview = Loading }, Audit.overview GotOverview )
+            fetchOverview { model | overview = Loading }
 
         GotActiveRun (Ok (Just run)) ->
             case model.run of
                 Nothing ->
-                    ( { model | run = Just run }, Cmd.none )
+                    fetchOverview { model | run = Just run }
 
                 Just _ ->
                     -- Already following one, which is newer than this answer.
-                    ( model, Cmd.none )
+                    fetchOverview model
 
         GotActiveRun (Ok Nothing) ->
-            ( model, Cmd.none )
+            fetchOverview model
 
         GotActiveRun (Err error) ->
-            ( { model | runProblem = Just ("Couldn't check for a run in progress: " ++ Api.describeError error) }
-            , Cmd.none
-            )
+            fetchOverview
+                { model | runProblem = Just ("Couldn't check for a run in progress: " ++ Api.describeError error) }
 
         RunClicked ->
             if isRunning model then
@@ -143,23 +162,23 @@ update msg model =
                     ( model, Cmd.none )
 
         GotRun id (Ok run) ->
-            case model.run of
-                Just current ->
-                    if current.id == id && Audit.isRunning current then
-                        adopt run { model | runProblem = Nothing }
+            if isFollowing id model then
+                adopt run { model | runProblem = Nothing }
 
-                    else
-                        -- Late: it has already finished.
-                        ( model, Cmd.none )
+            else
+                -- Late: it has already finished.
+                ( model, Cmd.none )
 
-                Nothing ->
-                    ( model, Cmd.none )
+        GotRun id (Err error) ->
+            if isFollowing id model then
+                -- Polling goes on, so this clears once the server answers again.
+                ( { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
+                , Cmd.none
+                )
 
-        GotRun _ (Err error) ->
-            -- Polling goes on, so this clears once the server answers again.
-            ( { model | runProblem = Just ("Couldn't check on the audits: " ++ Api.describeError error) }
-            , Cmd.none
-            )
+            else
+                -- Late: the run has finished, and polling has stopped.
+                ( model, Cmd.none )
 
         DismissClicked ->
             ( { model | run = Nothing, runProblem = Nothing }, Cmd.none )
@@ -176,10 +195,22 @@ adopt run model =
             ( { model | run = Just run }, Cmd.none )
 
         Audit.Completed ->
-            ( { model | run = Nothing }, Audit.overview GotOverview )
+            fetchOverview { model | run = Nothing }
 
         Audit.Failed ->
             ( { model | run = Just run }, Cmd.none )
+
+
+{-| Run `id` is the one being followed, and is still running.
+-}
+isFollowing : Audit.RunId -> Model -> Bool
+isFollowing id model =
+    case model.run of
+        Just current ->
+            current.id == id && Audit.isRunning current
+
+        Nothing ->
+            False
 
 
 {-| A run is in progress, or about to be.

@@ -242,6 +242,10 @@ Deferred, with reasons:
 
 - Findings name the file, not the track that broke the rule: the file's page (M8) shows its tracks.
 - Audits are fixed. Thresholds the user can set belong with the preferences (M7), if they're wanted.
+- An audit's page fetches the audit and a page of its findings separately, and checks a response against the
+  audit and page it's showing. Leaving an audit and coming back to the same page before the first visit's
+  responses arrive can still show those: the same findings, read moments earlier. If a run finished in between,
+  reloading shows its results. Once there are server-sent events (M7), the page can refetch when a run finishes.
 
 ## Web app
 

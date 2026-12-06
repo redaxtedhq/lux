@@ -313,11 +313,15 @@ update msg model =
             if problemCode error == Just "scan_not_found" then
                 forget id model
 
-            else
+            else if isFollowing id model then
                 -- Polling goes on, so this clears once the server answers again.
                 ( { model | scanProblem = Just ("Couldn't check on the scan: " ++ Api.describeError error) }
                 , Cmd.none
                 )
+
+            else
+                -- Late: the scan has finished, and polling has stopped.
+                ( model, Cmd.none )
 
         CancelScanClicked ->
             case model.scan of
@@ -405,6 +409,18 @@ forget id model =
 
     else
         ( model, Cmd.none )
+
+
+{-| Scan `id` is the one being followed, and is still running.
+-}
+isFollowing : Scan.Id -> Model -> Bool
+isFollowing id model =
+    case model.scan of
+        Just scan ->
+            scan.id == id && Scan.isRunning scan
+
+        Nothing ->
+            False
 
 
 {-| A scan is running, or about to.
