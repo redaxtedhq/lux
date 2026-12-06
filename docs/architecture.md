@@ -480,7 +480,7 @@ One branch and pull request per milestone.
 | M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              | done   |
 | M6  | Audits: the rules, rewritten against the typed audio format                            | done   |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE | done   |
-| M8a | Media files in the web app: the list, a file's page, links to files, search palette   |        |
+| M8a | Media files in the web app: the list, a file's page, links to files, search palette    |        |
 | M8b | The rest of the web app: the Dashboard and History pages                               |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
 
