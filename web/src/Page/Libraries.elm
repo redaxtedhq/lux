@@ -32,6 +32,10 @@ import Ui.Page
 type alias Model =
     { libraries : Remote (List Library)
     , dialog : Maybe Dialog
+
+    -- Counts the dialogs opened. A dialog's requests carry its number, so a
+    -- late response can't land in a dialog opened after it.
+    , dialogNumber : Int
     }
 
 
@@ -72,7 +76,7 @@ type Status
 
 init : ( Model, Cmd Msg )
 init =
-    ( { libraries = Loading, dialog = Nothing }
+    ( { libraries = Loading, dialog = Nothing, dialogNumber = 0 }
     , Library.list GotLibraries
     )
 
@@ -92,9 +96,9 @@ type Msg
     | PathChanged String
     | EnabledToggled
     | FormSubmitted
-    | GotSaved (Result Api.Error Library)
+    | GotSaved Int (Result Api.Error Library)
     | RemoveConfirmed
-    | GotRemoved (Result Api.Error ())
+    | GotRemoved Int (Result Api.Error ())
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -110,25 +114,23 @@ update msg model =
             ( { model | libraries = Loading }, Library.list GotLibraries )
 
         AddClicked ->
-            ( { model | dialog = Just (FormDialog (newForm Nothing { name = "", path = "", isEnabled = True })) }
+            ( openDialog (FormDialog (newForm Nothing { name = "", path = "", isEnabled = True })) model
             , Cmd.none
             )
 
         EditClicked library ->
-            ( { model
-                | dialog =
-                    Just
-                        (FormDialog
-                            (newForm (Just library)
-                                { name = library.name, path = library.path, isEnabled = library.isEnabled }
-                            )
-                        )
-              }
+            ( openDialog
+                (FormDialog
+                    (newForm (Just library)
+                        { name = library.name, path = library.path, isEnabled = library.isEnabled }
+                    )
+                )
+                model
             , Cmd.none
             )
 
         RemoveClicked library ->
-            ( { model | dialog = Just (RemoveDialog { library = library, status = Ready }) }, Cmd.none )
+            ( openDialog (RemoveDialog { library = library, status = Ready }) model, Cmd.none )
 
         DialogClosed ->
             ( { model | dialog = Nothing }, Cmd.none )
@@ -156,20 +158,20 @@ update msg model =
                         ( { model | dialog = Just (FormDialog { form | status = Sending }) }
                         , case form.editing of
                             Nothing ->
-                                Library.create form.fields GotSaved
+                                Library.create form.fields (GotSaved model.dialogNumber)
 
                             Just library ->
-                                Library.update library.id form.fields GotSaved
+                                Library.update library.id form.fields (GotSaved model.dialogNumber)
                         )
 
                 _ ->
                     ( model, Cmd.none )
 
-        GotSaved (Ok _) ->
-            ( closeForm model, Library.list GotLibraries )
+        GotSaved number (Ok _) ->
+            ( ifStillOpen number closeForm model, Library.list GotLibraries )
 
-        GotSaved (Err error) ->
-            ( updateForm (refuseForm error) model, Cmd.none )
+        GotSaved number (Err error) ->
+            ( ifStillOpen number (updateForm (refuseForm error)) model, Cmd.none )
 
         RemoveConfirmed ->
             case model.dialog of
@@ -179,22 +181,39 @@ update msg model =
 
                     else
                         ( { model | dialog = Just (RemoveDialog { removal | status = Sending }) }
-                        , Library.delete removal.library.id GotRemoved
+                        , Library.delete removal.library.id (GotRemoved model.dialogNumber)
                         )
 
                 _ ->
                     ( model, Cmd.none )
 
-        GotRemoved (Ok ()) ->
-            ( closeRemoval model, Library.list GotLibraries )
+        GotRemoved number (Ok ()) ->
+            ( ifStillOpen number closeRemoval model, Library.list GotLibraries )
 
-        GotRemoved (Err error) ->
+        GotRemoved number (Err error) ->
             if isNotFound error then
                 -- Already gone, which is what was asked for.
-                ( closeRemoval model, Library.list GotLibraries )
+                ( ifStillOpen number closeRemoval model, Library.list GotLibraries )
 
             else
-                ( refuseRemoval error model, Cmd.none )
+                ( ifStillOpen number (refuseRemoval error) model, Cmd.none )
+
+
+openDialog : Dialog -> Model -> Model
+openDialog dialog model =
+    { model | dialog = Just dialog, dialogNumber = model.dialogNumber + 1 }
+
+
+{-| Applies a response to the dialog that sent it, if that dialog is still the
+open one. The user may have closed it, and opened another, while it waited.
+-}
+ifStillOpen : Int -> (Model -> Model) -> Model -> Model
+ifStillOpen number change model =
+    if number == model.dialogNumber then
+        change model
+
+    else
+        model
 
 
 newForm : Maybe Library -> Library.Fields -> Form
@@ -217,8 +236,7 @@ toggleEnabled fields =
     { fields | isEnabled = not fields.isEnabled }
 
 
-{-| Only touches the form if it's still open: a response can arrive after the
-user closed it.
+{-| Only touches the form if it's open.
 -}
 updateForm : (Form -> Form) -> Model -> Model
 updateForm change model =
