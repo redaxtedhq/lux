@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,8 +25,8 @@ pub struct MediaMetadata {
     pub subtitle_streams: Vec<SubtitleStream>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Serialized as a plain string: `"mkv"`, `"mp4"`, or the demuxer's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Container {
     Mkv,
     Mp4,
@@ -103,8 +103,10 @@ pub struct AudioStream {
 
 /// The audio codec, at the granularity that matters for a library: which
 /// Dolby or DTS tier, and lossless or not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// Serialized as a plain string: a variant's snake_case name (`"dts_hd_ma"`),
+/// or ffprobe's codec name for [`AudioFormat::Other`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioFormat {
     Aac,
     Ac3,
@@ -128,8 +130,7 @@ pub enum ImmersiveAudio {
 }
 
 /// A speaker layout, derived from ffprobe's layout name or channel count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelLayout {
     Mono,
     Stereo,
@@ -137,7 +138,8 @@ pub enum ChannelLayout {
     Surround51,
     Surround71,
     Surround91,
-    /// A count without a layout we recognize.
+    /// A count without a layout we recognize, or with one that isn't any of
+    /// the above (`"hexagonal"` has six channels but isn't 5.1).
     Channels(u8),
     Unknown,
 }
@@ -198,27 +200,42 @@ impl AudioStream {
             ("9.1", ChannelLayout::Surround91),
         ];
 
-        let named = self.channel_layout.as_deref().and_then(|layout| {
+        // ffprobe's "6 channels" names a count, not a layout.
+        let name = self
+            .channel_layout
+            .as_deref()
+            .filter(|layout| !layout.ends_with(" channels"));
+
+        let named = name.and_then(|name| {
             NAMED
                 .iter()
-                .find(|(name, _)| contains_ignore_ascii_case(layout, name))
+                .find(|(known, _)| contains_ignore_ascii_case(name, known))
                 .map(|(_, layout)| *layout)
         });
 
-        named.unwrap_or(match self.channels {
+        if let Some(layout) = named {
+            return layout;
+        }
+
+        // Six channels are 5.1 only if nothing says otherwise: a named
+        // "hexagonal" or "6.0" is six channels without an LFE.
+        let unnamed = name.is_none();
+        match self.channels {
             Some(1) => ChannelLayout::Mono,
             Some(2) => ChannelLayout::Stereo,
-            Some(6) => ChannelLayout::Surround51,
-            Some(8) => ChannelLayout::Surround71,
+            Some(6) if unnamed => ChannelLayout::Surround51,
+            Some(8) if unnamed => ChannelLayout::Surround71,
             Some(count) => ChannelLayout::Channels(count),
             None => ChannelLayout::Unknown,
-        })
+        }
     }
 }
 
 impl AudioFormat {
     /// Lossless codecs ffmpeg knows, beyond the ones with their own variant.
-    const OTHER_LOSSLESS: [&str; 7] = ["alac", "ape", "mlp", "shorten", "tak", "tta", "wavpack"];
+    /// WavPack isn't one: it has lossy and hybrid modes that ffprobe doesn't
+    /// tell apart.
+    const OTHER_LOSSLESS: [&str; 6] = ["alac", "ape", "mlp", "shorten", "tak", "tta"];
 
     pub fn is_lossless(&self) -> bool {
         match self {
@@ -226,6 +243,45 @@ impl AudioFormat {
             Self::Aac | Self::Ac3 | Self::Eac3 | Self::Dts | Self::DtsHdHra => false,
             Self::Other(codec) => Self::OTHER_LOSSLESS.contains(&codec.as_str()),
         }
+    }
+}
+
+impl Container {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Mkv => "mkv",
+            Self::Mp4 => "mp4",
+            Self::Other(name) => name,
+        }
+    }
+}
+
+impl AudioFormat {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Aac => "aac",
+            Self::Ac3 => "ac3",
+            Self::Eac3 => "eac3",
+            Self::TrueHd => "true_hd",
+            Self::Dts => "dts",
+            Self::DtsHdHra => "dts_hd_hra",
+            Self::DtsHdMa => "dts_hd_ma",
+            Self::Flac => "flac",
+            Self::Pcm => "pcm",
+            Self::Other(codec) => codec,
+        }
+    }
+}
+
+impl Serialize for Container {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl Serialize for AudioFormat {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -351,6 +407,11 @@ mod tests {
             (Some("7.1.4"), Some(12), ChannelLayout::Surround71),
             (Some("downmix"), Some(2), ChannelLayout::Stereo),
             (Some("quad"), Some(4), ChannelLayout::Channels(4)),
+            (Some("hexagonal"), Some(6), ChannelLayout::Channels(6)),
+            (Some("6.0"), Some(6), ChannelLayout::Channels(6)),
+            (Some("octagonal"), Some(8), ChannelLayout::Channels(8)),
+            (Some("6 channels"), Some(6), ChannelLayout::Surround51),
+            (Some("8 channels"), Some(8), ChannelLayout::Surround71),
             (None, Some(8), ChannelLayout::Surround71),
             (None, Some(1), ChannelLayout::Mono),
             (None, None, ChannelLayout::Unknown),
@@ -407,8 +468,28 @@ mod tests {
             AudioFormat::Dts,
             AudioFormat::DtsHdHra,
             AudioFormat::Other("opus".into()),
+            AudioFormat::Other("wavpack".into()),
         ] {
             assert!(!format.is_lossless(), "{format:?}");
         }
+    }
+
+    /// Enum values on the wire are plain strings, including the open-ended
+    /// `Other` variants.
+    #[test]
+    fn test_classifications_serialize_as_strings() {
+        use serde_json::{json, to_value};
+
+        assert_eq!(to_value(Container::Mkv).unwrap(), json!("mkv"));
+        assert_eq!(
+            to_value(Container::Other("avi".into())).unwrap(),
+            json!("avi")
+        );
+        assert_eq!(to_value(AudioFormat::DtsHdMa).unwrap(), json!("dts_hd_ma"));
+        assert_eq!(to_value(AudioFormat::TrueHd).unwrap(), json!("true_hd"));
+        assert_eq!(
+            to_value(AudioFormat::Other("opus".into())).unwrap(),
+            json!("opus")
+        );
     }
 }

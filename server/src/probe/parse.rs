@@ -15,8 +15,10 @@ use super::raw;
 
 /// Parses ffprobe's JSON (`-print_format json -show_format -show_streams`).
 ///
-/// Only malformed JSON fails. Missing or odd fields become `None`, and streams
-/// we don't model (data, attachments) are skipped.
+/// Fails only when the input doesn't have the shape of an ffprobe report:
+/// malformed JSON, or a field of the wrong JSON type. Missing, empty, `"N/A"`
+/// and out-of-range values become `None`, and streams we don't model (data,
+/// attachments) are skipped.
 pub fn parse(json: &[u8]) -> Result<MediaMetadata, serde_json::Error> {
     let report: raw::Report = serde_json::from_slice(json)?;
 
@@ -54,6 +56,7 @@ fn video(stream: raw::Stream) -> VideoStream {
         index: index(&stream),
         bit_rate_bps: bit_rate(&stream),
         bit_depth: number(stream.bits_per_raw_sample.as_deref())
+            .filter(|&bits| bits > 0)
             .or_else(|| bit_depth_from_pixel_format(stream.pix_fmt.as_deref()?)),
         frame_rate: frame_rate(stream.avg_frame_rate.as_deref()),
         width: clamp(stream.width).unwrap_or(0),
@@ -164,19 +167,27 @@ fn language(stream: &raw::Stream) -> Option<String> {
 }
 
 /// The stream's own bit rate, else the `BPS` statistics tag mkvmerge writes
-/// (sometimes as `BPS-eng`). Zero means "not measured".
+/// (sometimes as `BPS-eng`). Zero means "not measured", so it falls through to
+/// the next candidate like a missing value does.
 fn bit_rate(stream: &raw::Stream) -> Option<u64> {
-    let from_tags = || {
-        stream
+    let measured = |value: &str| number(Some(value)).filter(|&bps: &u64| bps > 0);
+
+    let tagged = || {
+        let plain = stream.tags.get("BPS").into_iter();
+        let suffixed = stream
             .tags
             .iter()
-            .find(|(key, _)| *key == "BPS" || key.starts_with("BPS-"))
-            .and_then(|(_, value)| number(Some(value)))
+            .filter(|(key, _)| key.starts_with("BPS-"))
+            .map(|(_, value)| value);
+
+        plain.chain(suffixed).find_map(|value| measured(value))
     };
 
-    number(stream.bit_rate.as_deref())
-        .or_else(from_tags)
-        .filter(|&bps| bps > 0)
+    stream
+        .bit_rate
+        .as_deref()
+        .and_then(measured)
+        .or_else(tagged)
 }
 
 /// ffprobe gives the demuxer's alias list, not the file's container:
@@ -206,10 +217,16 @@ fn container(format_name: Option<&str>) -> Container {
 
 fn duration_ms(seconds: Option<&str>) -> Option<u64> {
     let seconds: f64 = number(seconds)?;
+    let ms = (seconds * 1000.0).round();
 
-    // Truncation is fine: these are whole milliseconds of a non-negative value.
+    // `as` saturates, so anything a u64 can't hold has to be turned away
+    // first. 2^64 itself is the first value past the end.
+    #[allow(clippy::cast_precision_loss)]
+    let in_range = ms.is_finite() && ms >= 0.0 && ms < u64::MAX as f64;
+
+    // Whole, non-negative and in range, so nothing is lost.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    (seconds.is_finite() && seconds >= 0.0).then(|| (seconds * 1000.0).round() as u64)
+    in_range.then_some(ms as u64)
 }
 
 /// `"24000/1001"`, `"25/1"` or `"23.976"`. `"0/0"` means unknown.
@@ -326,8 +343,12 @@ mod tests {
     }
 
     #[test]
-    fn test_only_malformed_json_fails() {
+    fn test_only_reports_of_the_wrong_shape_fail() {
         assert!(parse(b"not json").is_err());
+
+        // ffprobe never writes these, so they aren't worth tolerating.
+        assert!(parse(br#"{"streams": [{"channels": "two"}]}"#).is_err());
+        assert!(parse(br#"{"streams": [{"channels": 9223372036854775808}]}"#).is_err());
 
         let empty = parse_json(json!({}));
         assert_eq!(empty.container, Container::Other("unknown".into()));
@@ -358,6 +379,10 @@ mod tests {
         assert_eq!(duration_ms(Some("5.7585499")), Some(5_759));
         assert_eq!(duration_ms(Some("-1")), None);
         assert_eq!(duration_ms(Some("nan")), None);
+        assert_eq!(duration_ms(Some("0")), Some(0));
+        // Past what a u64 of milliseconds holds: unknown, not u64::MAX.
+        assert_eq!(duration_ms(Some("18446744073709552")), None);
+        assert_eq!(duration_ms(Some("1e308")), None);
     }
 
     #[test]
@@ -467,6 +492,19 @@ mod tests {
         assert_eq!(bit_rate_of(json!({ "tags": { "BPS": "0" } })), None);
         assert_eq!(bit_rate_of(json!({ "bit_rate": "0" })), None);
         assert_eq!(bit_rate_of(json!({})), None);
+        // An unmeasured value doesn't hide a measured one behind it.
+        assert_eq!(
+            bit_rate_of(json!({ "bit_rate": "0", "tags": { "BPS": "2048000" } })),
+            Some(2_048_000)
+        );
+        assert_eq!(
+            bit_rate_of(json!({ "tags": { "BPS": "0", "BPS-eng": "17061762" } })),
+            Some(17_061_762)
+        );
+        assert_eq!(
+            bit_rate_of(json!({ "tags": { "BPS": "N/A", "BPS-eng": "17061762" } })),
+            Some(17_061_762)
+        );
     }
 
     #[test]
@@ -488,6 +526,11 @@ mod tests {
         assert_eq!(depth_of(json!({ "pix_fmt": "yuv420p12le" })), Some(12));
         assert_eq!(depth_of(json!({ "pix_fmt": "yuv420p" })), Some(8));
         assert_eq!(depth_of(json!({ "pix_fmt": "rgb24" })), None);
+        assert_eq!(
+            depth_of(json!({ "bits_per_raw_sample": "0", "pix_fmt": "yuv420p10le" })),
+            Some(10)
+        );
+        assert_eq!(depth_of(json!({ "bits_per_raw_sample": "0" })), None);
         assert_eq!(depth_of(json!({})), None);
     }
 
