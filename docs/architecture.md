@@ -62,10 +62,62 @@ Browser: Elm ── JSON over HTTP ── ports.js (EventSource, hotkeys, <dialo
 - JSON fields are `camelCase`; enum values are `snake_case` strings; ids are UUID strings; timestamps are ISO-8601
   UTC strings (epoch milliseconds in the database); durations are integer milliseconds.
 - Optional fields are `null`, never omitted.
-- Lists are pages: `{ results, total, page, pageSize }`.
-- Every error has the same body: `{ "code": "library_not_found", "message": "…" }`. `code` is stable and meant for
-  the web app to branch on; `message` is for people. Validation errors add `fields: { name: message }`.
+- Lists that grow with the media (files, findings, history) are pages: `{ results, total, page, pageSize }`. Short
+  lists the user curates, like libraries, are plain arrays.
+- Every error has the same body: `{ "code": "library_not_found", "message": "…", "fields": null }`. `code` is
+  stable and meant for the web app to branch on. `message` is for people, a lowercase clause that reads after
+  "Couldn't save the library: ". `fields` is `null` except on `validation_failed`.
+- Statuses: `422 validation_failed` for values the user should correct, with `fields` mapping each field (by its
+  JSON name) to a sentence shown next to its input; `invalid_request` (400, 415 or 422) for a request the web app
+  should never send; `404 <thing>_not_found`, `404 route_not_found`, `405 method_not_allowed`, `500 internal`.
+- Validation happens only on the server. The web app submits what was typed and shows the server's messages.
+- Request bodies reject unknown fields.
 - Every response carries `x-request-id`, which is also on every log line the request produced.
+- **Contract fixtures** keep the hand-written Elm decoders honest. `server/tests/contract.rs` renders every
+  response, request body and error the API has, with fixed data, through the same types and code the handlers use,
+  into `contract/*.json` and into `web/tests/ContractFixtures.elm`. The Elm tests decode each one (and check that
+  encoders produce the request bodies). The server test fails while the files are out of date; `just
+  contract-update` rewrites them, and the diff is the change to the API's shape.
+
+## Endpoints
+
+| Method and path              | Success                               | Errors                                   |
+| ---------------------------- | ------------------------------------- | ---------------------------------------- |
+| `GET /api/health`            | `{ version, commit, ffprobeVersion }` |                                          |
+| `GET /api/libraries`         | `Library[]`, ordered by name          |                                          |
+| `POST /api/libraries`        | 201 `Library`, `Location`             | `validation_failed`                      |
+| `GET /api/libraries/{id}`    | `Library`                             | `library_not_found`                      |
+| `PUT /api/libraries/{id}`    | `Library`                             | `library_not_found`, `validation_failed` |
+| `DELETE /api/libraries/{id}` | 204                                   | `library_not_found`                      |
+
+A `Library` is `{ id, name, path, isEnabled, lastScannedAt, createdAt, updatedAt }`. `POST` and `PUT` take
+`{ name, path, isEnabled }`, all required; `PUT` replaces them. The server trims the name and normalizes the path
+before saving, and checks that:
+
+- the name is 1–100 characters without control characters, and no other library has it, ignoring case (full
+  Unicode case folding: "Straße" and "STRASSE" are the same name);
+- the path is absolute, below `/`, without `..`, and neither equals, contains nor sits inside another library's
+  path (compared by component: `/media/movies` and `/media/movies-4k` don't overlap);
+- an enabled library's directory exists and is readable, when the library is added, moved or enabled. A disabled
+  library can point at a share that isn't mounted yet, and an enabled one can be renamed while its share is down.
+
+Removing a library removes its media files from the database; nothing on disk is touched. Moving one takes its
+files with it (see `libraries::update`).
+
+## Web app
+
+- `Main` owns routing, the build and the time zone, and hosts one page at a time. A page with state is a
+  `Page.*` module with its own `Model`, `Msg`, `init`, `update` and `view`; it's initialized when its route is
+  entered.
+- `Api` holds the request helpers and `Api.Error` (`Rejected Problem | Unreachable | Unexpected`); `Api.*`
+  modules hold each endpoint group's types, decoders, encoders and requests. Ids are opaque types.
+- After a write succeeds, the page fetches its data again rather than patching its copy, so it shows what the
+  server saved.
+- Shared view code lives in `Ui.*`. Modals are `Ui.Dialog`: rendering it opens a native modal `<dialog>` (through
+  the `<lux-modal>` custom element in `main.js`, since Elm can't call `showModal()`), and Escape or Cancel closes
+  it.
+- Times arrive as ISO-8601 strings, are decoded to `Time.Posix`, and are shown in the browser's time zone by
+  `Format`.
 
 ## Changes from the old app
 
@@ -96,6 +148,11 @@ differences.
   are dropped, since they describe a file that has since changed.
 - Tables are STRICT, so SQLite rejects a value of the wrong type instead of storing it.
 - Live progress over SSE replaces polling the dashboard every three seconds.
+- Library paths may contain any characters; the old app accepted only ASCII letters, digits, spaces and `._-`. A
+  trailing or doubled slash is normalized away instead of being an error.
+- Libraries can't nest, library names are unique ignoring case, and an enabled library's directory must exist. The
+  old app checked none of these.
+- Libraries are listed by name, not by when they were added.
 
 ## Roadmap
 
@@ -106,9 +163,11 @@ One branch and pull request per milestone.
 | M1  | Skeleton: server, web app, embedded assets, dev loop, tooling                          | done   |
 | M2  | Probe: ffprobe parsing (adapted from lunayo), fixtures, parity with the old app        | done   |
 | M3  | Persistence: schema, migrations, repositories, FTS5                                    | done   |
-| M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    |        |
-| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation                   |        |
+| M4  | Libraries end to end: API, page, contract fixtures; sets conventions for both sides    | done   |
+| M5  | Scans: walk, reconcile, probe, job coordinator, events, cancellation[^m5]              |        |
 | M6  | Audits: the rules, rewritten against the typed audio format                            |        |
 | M7  | The rest of the API: dashboard, history, media files, search, preferences, backup, SSE |        |
 | M8  | The rest of the web app: components, pages, search palette                             |        |
 | M9  | End-to-end tests, Docker image, README for running it                                  |        |
+
+[^m5]: Includes deciding what editing or removing a library does while a scan of it is running.

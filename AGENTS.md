@@ -32,8 +32,11 @@ Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake 
   conventions (STRICT tables, UUIDv7 ids, epoch-millisecond timestamps).
 - `server/tests/`: integration tests. `fixtures/ffprobe/` holds real ffprobe reports; `snapshots/` holds `insta`
   snapshots, reviewed with `cargo insta review`.
-- `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm`, `Ui/` (shared view code).
+- `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm` and `Api/` (requests and decoders),
+  `Page/` (pages with state), `Ui/` (shared view code), `Format.elm`.
 - `web/tests/`: elm-test suites. `web/review/`: elm-review configuration.
+- `contract/`: the API's JSON, rendered by `server/tests/contract.rs` and also written into
+  `web/tests/ContractFixtures.elm`. Generated: change them with `just contract-update`, never by hand.
 - `docs/`: architecture and decisions.
 - `.buildkite/`: CI on Buildkite hosted agents. A bootstrap step builds the images in `images/` (tagged by content
   hash, so they rebuild only when their Dockerfile changes), then uploads `pipeline.ci.yml`: a server job and a web
@@ -52,13 +55,15 @@ The `justfile` is the single entry point. Recipe names use hyphens.
   recipes have `-server` and `-web` halves, which CI runs separately.
 - `just test`: all tests. `just test-server <args>` passes arguments to `cargo test`; `just test-web <args>` to
   `elm-test`.
+- `just contract-update`: rewrite the contract fixtures after changing the API's JSON, then update the Elm
+  decoders to match.
 - `just ci`: everything CI checks, then the release build.
 
 ## Conventions
 
 - Rust: errors are `thiserror` enums; API errors go through `http::ApiError`, which produces the shared
-  `{ code, message }` body. No `unwrap` outside tests (clippy enforces it). Unit tests sit next to the code in
-  `#[cfg(test)]` modules, named `test_<behavior>`.
+  `{ code, message, fields }` body. No `unwrap` outside tests (clippy enforces it). Unit tests sit next to the code
+  in `#[cfg(test)]` modules, named `test_<behavior>`.
 - Elm: elm-format and elm-review are enforced. Decoders are written by hand and checked against the contract
   fixtures the server tests produce. The web app displays what the server derives; it doesn't re-implement domain
   rules.
