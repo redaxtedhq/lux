@@ -4,8 +4,7 @@
 # Web
 /web/node_modules
 /web/dist
-/web/elm-stuff
-/web/tests/elm-stuff
+elm-stuff/
 
 # Playwright
 /test-results

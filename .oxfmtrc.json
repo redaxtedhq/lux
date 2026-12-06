@@ -1,0 +1,10 @@
+{
+  "$schema": "./web/node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "trailingComma": "all",
+  "sortImports": true,
+  "sortPackageJson": {
+    "sortScripts": true
+  },
+  "ignorePatterns": ["**/elm.json", "**/pnpm-lock.yaml", "/server/tests/fixtures/", "/web/public/"]
+}

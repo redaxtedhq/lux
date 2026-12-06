@@ -1,0 +1,78 @@
+# Agent guide
+
+## Project
+
+Lūx probes the media files in your libraries with `ffprobe`, stores the metadata in SQLite, and shows it in a web
+app: library overviews, audits (files that break a rule), and per-file detail. It's single-user and runs on a NAS.
+It is not a media server, player or transcoder.
+
+Read `docs/architecture.md` before changing behavior: it lists the decisions, the invariants, the API conventions
+and the roadmap.
+
+Stack: a Rust server (axum, tokio, sqlx/SQLite) that serves a JSON API and embeds the web app, which is written in
+Elm with Tailwind CSS and built by Vite. The toolchain comes from the Nix flake (`direnv allow`, or `nix develop`).
+
+## Concepts
+
+- **Library**: a directory the user wants scanned, with a name and an enabled flag. Libraries can't nest.
+- **Media file**: a file found under a library. Identity is its path; a moved file is a deletion plus a new file.
+- **Fingerprint**: size and modification time. A changed fingerprint means the file gets probed again.
+- **Probe**: one `ffprobe` run over a media file: the raw JSON plus what we derived from it.
+- **Stream**: a video, audio or subtitle track found by a probe.
+- **Scan**: one user-started job over all enabled libraries or one chosen library. It can be cancelled.
+- **Library scan**: the part of a scan that covers one library, with its own status and counters.
+- **Audit**: a named rule over probed metadata ("DTS-HD MA without an E-AC-3 fallback"). **Findings** are the media
+  files that break it.
+
+## Layout
+
+- `server/src/`: the Rust crate (`lux`). `http/` holds routing, middleware, error responses and asset serving.
+- `server/tests/fixtures/`: test data for the server.
+- `web/src/`: the Elm app. `Main.elm` (application), `Route.elm`, `Api.elm`, `Ui/` (shared view code).
+- `web/tests/`: elm-test suites. `web/review/`: elm-review configuration.
+- `docs/`: architecture and decisions.
+
+## Commands
+
+The `justfile` is the single entry point. Recipe names use hyphens.
+
+- `just setup`: install web dependencies.
+- `just dev`: server (restarts on change) plus Vite on http://localhost:5173, which proxies `/api`.
+- `just build`: release binary with the web app embedded; `just build-web` builds only the web app.
+- `just check`: type-check both sides. `just lint` / `just lint-fix`. `just fmt` / `just fmt-check`.
+- `just test`: all tests. `just test-server <args>` passes arguments to `cargo test`; `just test-web <args>` to
+  `elm-test`.
+- `just ci`: everything CI runs, in order.
+
+## Conventions
+
+- Rust: errors are `thiserror` enums; API errors go through `http::ApiError`, which produces the shared
+  `{ code, message }` body. No `unwrap` outside tests (clippy enforces it). Unit tests sit next to the code in
+  `#[cfg(test)]` modules, named `test_<behavior>`.
+- Elm: elm-format and elm-review are enforced. Decoders are written by hand and checked against the contract
+  fixtures the server tests produce. The web app displays what the server derives; it doesn't re-implement domain
+  rules.
+- CSS: Tailwind utility classes, written directly in Elm views.
+- JavaScript is limited to `web/src/main.js` (and the ports it grows into) and config files. oxfmt and oxlint cover
+  it, along with JSON, CSS and Markdown.
+- Names: prefer the clearest name over the old app's name. The old app (`lux-svelte`) is a reference for behavior
+  only.
+
+## Testing and validation
+
+Add or update tests for changed behavior. For code changes run `just check`, `just lint` and the relevant tests;
+`just ci` before declaring a milestone done. Report what ran and what didn't; don't imply tests passed if they
+weren't run.
+
+## Safety
+
+- Don't scan or probe real media, or point the server at a real database, as incidental validation. Use fixtures
+  and temporary directories.
+- Don't hand-edit generated output (`target/`, `web/dist/`, `elm-stuff/`, `node_modules/`).
+- Migrations are immutable once committed to `main`; add a new one instead.
+- Don't bump `/VERSION` unless asked. Versions are date-based (`YYYY.MM.DD-N`), not semver.
+
+## Git
+
+Conventional commits (`feat(server): …`, `fix(web): …`, `chore(repo): …`). One branch and pull request per
+milestone. Commits are GPG-signed. Don't push or open pull requests unless asked.

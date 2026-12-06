@@ -37,6 +37,7 @@
                 rustfmt
                 rustPlatform.rustLibSrc
                 sqlite
+                watchexec
 
                 # Web
                 elmPackages.elm
