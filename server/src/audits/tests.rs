@@ -535,6 +535,49 @@ async fn test_dolby_vision_profile_5_in_the_main_video() {
     assert_eq!(found_by(&pool, "dv-profile-5").await, vec![five]);
 }
 
+/// A broken file can repeat a stream index; the first track is still one.
+#[tokio::test]
+async fn test_a_repeated_stream_index_still_means_one_first_track() {
+    let pool = database().await;
+    let movies = Library::new(&pool, "Movies").await;
+    let raw_json = json!({
+        "format": { "format_name": "matroska,webm" },
+        "streams": [
+            with(&video(3840, None), "index", json!(0)),
+            with(&dolby_vision(5), "index", json!(0)),
+            with(&audio("aac", None, 2, false), "index", json!(1)),
+            with(&with(&truehd_7_1(), "disposition", json!({ "default": 0 })), "index", json!(1)),
+        ],
+    })
+    .to_string();
+    let output = ProbeOutput {
+        metadata: probe::parse(raw_json.as_bytes()).unwrap(),
+        raw_json,
+    };
+    let path = format!("{}/a.mkv", movies.path);
+    let file = FoundFile {
+        library_id: movies.id,
+        scan_id: LibraryScanId::generate(),
+        path: &path,
+        fingerprint: Fingerprint {
+            size_bytes: 1,
+            modified_at: Timestamp::from_millis(1),
+        },
+    };
+    let probed = Probed {
+        output: &output,
+        ffprobe_version: "7.1.1",
+        at: Timestamp::from_millis(1),
+        took: Duration::ZERO,
+    };
+    media::save_probed(&pool, &file, &probed).await.unwrap();
+
+    let found = audit(&pool).await;
+    assert!(!found.contains_key("dv-profile-5"), "{found:?}");
+    assert!(!found.contains_key("audio-7-1-without-eac3"), "{found:?}");
+    assert!(!found.contains_key("truehd-without-eac3"), "{found:?}");
+}
+
 #[tokio::test]
 async fn test_low_bitrate_video() {
     let pool = database().await;

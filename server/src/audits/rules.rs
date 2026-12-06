@@ -43,23 +43,29 @@ macro_rules! findings {
 }
 
 /// The audio tracks a player would pick on its own: see the module's docs.
+/// The first track, when none is default, is one row, as with
+/// [`main_video!`].
 macro_rules! main_audio {
     () => {
         "(SELECT * FROM audio_streams AS s \
           WHERE s.is_default = 1 \
              OR (NOT EXISTS (SELECT 1 FROM audio_streams AS d \
                              WHERE d.media_file_id = s.media_file_id AND d.is_default = 1) \
-                 AND s.stream_index = (SELECT MIN(f.stream_index) FROM audio_streams AS f \
-                                       WHERE f.media_file_id = s.media_file_id)))"
+                 AND s.id = (SELECT f.id FROM audio_streams AS f \
+                             WHERE f.media_file_id = s.media_file_id \
+                             ORDER BY f.stream_index, f.id LIMIT 1)))"
     };
 }
 
-/// The first video track of each file.
+/// The first video track of each file. One row, even if a broken file
+/// repeats a stream index: rows are inserted in ffprobe's order, so the
+/// lowest id breaks the tie.
 macro_rules! main_video {
     () => {
         "(SELECT * FROM video_streams AS s \
-          WHERE s.stream_index = (SELECT MIN(f.stream_index) FROM video_streams AS f \
-                                  WHERE f.media_file_id = s.media_file_id))"
+          WHERE s.id = (SELECT f.id FROM video_streams AS f \
+                        WHERE f.media_file_id = s.media_file_id \
+                        ORDER BY f.stream_index, f.id LIMIT 1))"
     };
 }
 
