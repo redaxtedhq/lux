@@ -6,6 +6,7 @@
 //! released only once the job has recorded how it ended, so two jobs (a scan
 //! and an audit run, or two of either) can never overlap.
 
+use std::convert::Infallible;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -140,20 +141,21 @@ impl Jobs {
             },
             move |plan| async move {
                 context.events.publish(Event::ScanStarted { scan_id });
-                // The scan publishes its end last, and the ticks stop as soon
-                // as it has: none comes after it.
-                tokio::select! {
+                // The ticks stop when the scan does, before its end is
+                // published: none comes after it.
+                let status = tokio::select! {
                     biased;
-                    _ = run::run(context, plan, cancel, progress) => {}
-                    () = jobs.publish_progress(scan_id) => {}
-                }
+                    status = run::run(context, plan, cancel, progress) => status,
+                    never = jobs.publish_progress(scan_id) => match never {},
+                };
+                Event::ScanFinished { scan_id, status }
             },
             async move {
                 run::record_end(&recovery.db, scan_id, ScanStatus::Failed, Some(UNEXPECTED)).await;
-                recovery.events.publish(Event::ScanFinished {
+                Event::ScanFinished {
                     scan_id,
                     status: ScanStatus::Failed,
-                });
+                }
             },
         )
         .await?;
@@ -173,7 +175,7 @@ impl Jobs {
 
         let db = self.inner.context.db.clone();
         let events = self.inner.context.events.clone();
-        let (create_db, recovery_db, recovery_events) = (db.clone(), db.clone(), events.clone());
+        let (create_db, recovery_db) = (db.clone(), db.clone());
         self.launch(
             JobId::AuditRun(id),
             async move {
@@ -183,14 +185,18 @@ impl Jobs {
             },
             move |_| async move {
                 events.publish(Event::AuditRunStarted { audit_run_id: id });
-                audits::run::run(db, events, id, cancel).await;
+                let status = audits::run::run(db, id, cancel).await;
+                Event::AuditRunFinished {
+                    audit_run_id: id,
+                    status,
+                }
             },
             async move {
                 audits::run::record_failure(&recovery_db, id, UNEXPECTED).await;
-                recovery_events.publish(Event::AuditRunFinished {
+                Event::AuditRunFinished {
                     audit_run_id: id,
                     status: AuditRunStatus::Failed,
-                });
+                }
             },
         )
         .await?;
@@ -232,8 +238,13 @@ impl Jobs {
 
     /// Runs the job that has claimed the slot, in a tracked background task:
     /// `create` records it, then `run` runs it until it has recorded how it
-    /// ended, and the slot is freed. If `run` panics, `recover` records that.
-    /// Returns once `create` has finished, with its error if it failed.
+    /// ended, the slot is freed, and the event `run` returns (its end) is
+    /// published. If `run` panics, `recover` records that and returns the
+    /// event instead. Returns once `create` has finished, with its error if it
+    /// failed.
+    ///
+    /// The end is published only once the slot is free, so a listener that
+    /// starts another job as soon as it hears can.
     ///
     /// Recording happens in the background task, so a request that's dropped
     /// while waiting (its client gone, its timeout reached) can't leave the
@@ -249,8 +260,8 @@ impl Jobs {
         T: Send + 'static,
         Create: Future<Output = Result<T, StartError>> + Send + 'static,
         Run: FnOnce(T) -> RunFuture + Send + 'static,
-        RunFuture: Future<Output = ()> + Send + 'static,
-        Recover: Future<Output = ()> + Send + 'static,
+        RunFuture: Future<Output = Event> + Send + 'static,
+        Recover: Future<Output = Event> + Send + 'static,
     {
         let (created, was_created) = oneshot::channel();
         let jobs = self.clone();
@@ -274,10 +285,15 @@ impl Jobs {
 
             // A task of its own, so that if it panics, this one still records
             // the job's end.
-            if let Err(error) = tokio::spawn(run(recorded)).await {
-                tracing::error!(?job, %error, "the job stopped unexpectedly");
-                recover.await;
-            }
+            let end = match tokio::spawn(run(recorded)).await {
+                Ok(end) => end,
+                Err(error) => {
+                    tracing::error!(?job, %error, "the job stopped unexpectedly");
+                    recover.await
+                }
+            };
+            jobs.release(job);
+            jobs.events().publish(end);
         });
 
         match was_created.await {
@@ -332,9 +348,8 @@ impl Jobs {
     }
 
     /// Publishes scan `id`'s live state every [`PROGRESS_INTERVAL`] while
-    /// anyone listens. Runs until it's dropped, which happens once the scan
-    /// has published its end.
-    async fn publish_progress(&self, id: ScanId) {
+    /// anyone listens. Never ends: it's dropped once the scan has.
+    async fn publish_progress(&self, id: ScanId) -> Infallible {
         let mut ticks = tokio::time::interval(PROGRESS_INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         // The first tick is immediate, and the scan has only just started.
@@ -443,5 +458,32 @@ struct Release {
 impl Drop for Release {
     fn drop(&mut self) {
         self.jobs.release(self.job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+
+    /// Whoever hears that a job ended can start another at once: its end is
+    /// published only after its slot is free. On several threads, as the
+    /// server runs, where the listener can wake while the job's task is still
+    /// finishing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_jobs_end_is_published_once_its_slot_is_free() {
+        let jobs = AppState::for_tests().await.jobs;
+        let mut events = jobs.events().subscribe();
+
+        for _ in 0..50 {
+            jobs.start_audit_run().await.unwrap();
+            loop {
+                if let Event::AuditRunFinished { .. } = events.recv().await.unwrap() {
+                    break;
+                }
+            }
+
+            assert!(jobs.lock().is_none(), "the slot is still taken");
+        }
     }
 }

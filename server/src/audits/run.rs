@@ -7,7 +7,6 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use super::{AuditRunStatus, Evaluation};
-use crate::events::{Event, EventBus};
 use crate::ids::AuditRunId;
 use crate::timestamp::Timestamp;
 
@@ -18,13 +17,9 @@ const STOPPED: &str = "the server stopped before it finished";
 /// Runs a run that [`super::create`] recorded, until it's recorded as
 /// finished. `stop` is cancelled when the server stops; a run can't be
 /// cancelled otherwise, since it takes a few seconds at most. Failures are
-/// recorded and logged rather than returned.
-pub async fn run(
-    db: SqlitePool,
-    events: EventBus,
-    id: AuditRunId,
-    stop: CancellationToken,
-) -> AuditRunStatus {
+/// recorded and logged rather than returned. The coordinator publishes its
+/// end, once the job slot is free.
+pub async fn run(db: SqlitePool, id: AuditRunId, stop: CancellationToken) -> AuditRunStatus {
     let span = tracing::info_span!("audit_run", %id);
 
     async {
@@ -49,10 +44,6 @@ pub async fn run(
             took_ms = started.elapsed().as_millis(),
             "audit run finished"
         );
-        events.publish(Event::AuditRunFinished {
-            audit_run_id: id,
-            status,
-        });
 
         status
     }
