@@ -90,16 +90,18 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
       child.on("exit", (code, signal) => resolve(code ?? signal)),
     );
 
-    const url = await new Promise((resolve, reject) => {
+    let started = false;
+    const listening = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(failure("didn't start within 10 seconds")), 10_000);
       const failure = (why) =>
         new Error(`the Lūx server (${binary}) ${why}. Its output:\n${output.join("")}`);
       const read = (chunk) => {
         output.push(chunk.toString());
-        const listening = output.join("").match(/listening on (http:\/\/[\d.:]+)/);
-        if (listening) {
+        const match = started ? null : output.join("").match(/listening on (http:\/\/[\d.:]+)/);
+        if (match) {
+          started = true;
           clearTimeout(timer);
-          resolve(listening[1]);
+          resolve(match[1]);
         }
       };
       child.stdout.on("data", read);
@@ -113,6 +115,16 @@ cat ${quote(fixtures)}/"\${content%% *}.json"
         reject(failure(`exited (${code})`));
       });
     });
+
+    let url;
+    try {
+      url = await listening;
+    } catch (error) {
+      // Leaves nothing behind: not a server that's slow to start, nor its files.
+      child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
 
     return new Lux({ dir, gate, probes, url, child, exited, output });
   }
