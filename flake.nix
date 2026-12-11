@@ -54,6 +54,7 @@
                 mkvtoolnix
 
                 # Development utilities
+                buildkite-cli
                 just
                 nixd
                 nixfmt
